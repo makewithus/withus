@@ -226,8 +226,7 @@ platformRegistry.register({
   }
 });
 
-platform
-Registry.register({
+platformRegistry.register({
   id: 'SHOPIFY',
   name: 'Shopify',
   domains: ['shopify.com', 'accounts.shopify.com', 'admin.shopify.com'],

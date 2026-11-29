@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "WithUs Vault",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "Securely autofill delegated credentials for supported platforms through WithUs.",
   "permissions": [
     "storage",

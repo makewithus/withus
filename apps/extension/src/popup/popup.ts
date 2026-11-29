@@ -30,11 +30,11 @@ togglePasswordBtn?.addEventListener('click', () => {
   passwordInput.setAttribute('type', isPassword ? 'text' : 'password');
   
   if (isPassword) {
-    // Eye-off icon (text visible)
-    eyeIcon.innerHTML = `<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line>`;
+    // Lock/hidden-off icon state
+    eyeIcon.innerHTML = `<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>`;
   } else {
-    // Eye icon (password hidden)
-    eyeIcon.innerHTML = `<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle>`;
+    // Official eye icon (24px grid, 1.8px stroke)
+    eyeIcon.innerHTML = `<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>`;
   }
 });
 
@@ -236,7 +236,7 @@ loginBtn.addEventListener('click', async () => {
   } finally {
     loginBtn.disabled = false;
     loginBtn.innerHTML = `
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M13.8 12H3"/></svg>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
       Sign in to WithUs
     `;
   }
@@ -249,7 +249,7 @@ passwordInput.addEventListener('keydown', (e) => {
 
 function showLoginError(msg: string) {
   loginError.innerHTML = `
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17.5v.01"/></svg>
     <span>${escapeHtml(msg)}</span>
   `;
   loginError.classList.remove('hidden');
@@ -269,30 +269,33 @@ async function showSessions(email: string) {
   
   sessionsList.innerHTML = '<div class="no-sessions"><strong>Loading…</strong></div>';
 
-  // Get the current tab's hostname
+  // Get the current tab's hostname safely
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  const hostname = tab?.url ? new URL(tab.url).hostname : '';
+  let hostname = '';
+  try {
+    hostname = tab?.url ? new URL(tab.url).hostname : '';
+  } catch {
+    hostname = '';
+  }
 
-  if (hostname) {
-    const platformName = detectPlatform(hostname, tab?.url || '');
-    if (platformName) {
-      const branding = getPlatformBranding(platformName);
-      currentSiteEl.style.background = '#f0fdf4';
-      currentSiteEl.style.borderColor = '#bbf7d0';
-      currentSiteEl.innerHTML = `
-        <div style="display: flex; align-items: center; gap: 6px; color: #166534; font-weight: 700;">
-          <div style="display: flex; align-items: center; justify-content: center; width: 14px; height: 14px; color: ${branding.color};">
-            ${branding.svg}
-          </div>
-          ${escapeHtml(platformName)} detected
+  const platformName = hostname ? detectPlatform(hostname, tab?.url || '') : '';
+  if (hostname && platformName) {
+    const branding = getPlatformBranding(platformName);
+    currentSiteEl.classList.remove('hidden');
+    currentSiteEl.classList.add('detected');
+    currentSiteEl.innerHTML = `
+      <div class="site-detected-left">
+        <div class="site-detected-icon" style="color: ${branding.color};">
+          ${branding.svg}
         </div>
-        <span style="font-size: 10px; color: #166534; background: #dcfce7; padding: 2px 6px; border-radius: 99px; font-weight: 700; border: 1px solid #bbf7d0; line-height: 1;">Secure fill</span>
-      `;
-    } else {
-      currentSiteEl.style.background = '#ffffff';
-      currentSiteEl.style.borderColor = 'var(--card-border)';
-      currentSiteEl.innerHTML = `Current site <span style="font-weight: 700; color: var(--text);">${escapeHtml(hostname)}</span>`;
-    }
+        <span>${escapeHtml(platformName)} detected</span>
+      </div>
+      <span class="site-pill">Secure fill</span>
+    `;
+  } else {
+    currentSiteEl.classList.remove('detected');
+    currentSiteEl.classList.add('hidden');
+    currentSiteEl.innerHTML = '';
   }
 
   const response = await sendMessage<{ sessions: ExtensionSession[]; orgId: string }>({
@@ -390,7 +393,7 @@ function renderSessions(sessions: ExtensionSession[], orgId: string, tabId: numb
               data-session-id="${session.id}" 
               data-org-id="${(session as any).__orgId || orgId}"
               data-tab-id="${tabId}">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="margin-right: 4px"><path d="M14 2H6a2 2 0 0 0-2 2v16c0 1.1.9 2 2 2h12a2 2 0 0 0 2-2V8l-6-6z"/><path d="M14 3v5h5M16 13H8M16 17H8M10 9H8"/></svg>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>
         Autofill this page
       </button>
     `;

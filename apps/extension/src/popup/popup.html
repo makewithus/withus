@@ -5,350 +5,508 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>WithUs Vault</title>
   <style>
+    @font-face {
+      font-family: 'Plus Jakarta Sans';
+      src: url('../fonts/PlusJakartaSans-Regular.ttf') format('truetype');
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Plus Jakarta Sans';
+      src: url('../fonts/PlusJakartaSans-Medium.ttf') format('truetype');
+      font-weight: 500;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Plus Jakarta Sans';
+      src: url('../fonts/PlusJakartaSans-SemiBold.ttf') format('truetype');
+      font-weight: 600;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Plus Jakarta Sans';
+      src: url('../fonts/PlusJakartaSans-Bold.ttf') format('truetype');
+      font-weight: 700;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Plus Jakarta Sans';
+      src: url('../fonts/PlusJakartaSans-ExtraBold.ttf') format('truetype');
+      font-weight: 800;
+      font-style: normal;
+      font-display: swap;
+    }
+
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
+    /* Official WithUs Design Tokens (H03 + withus-tokens.css) */
     :root {
-      --bg: #f5f5f7;
-      --card-bg: #ffffff;
-      --card-border: #e4e4e7;
-      --input-bg: #ffffff;
-      --input-border: #e4e4e7;
-      --input-focus: #09090b;
-      --text: #09090b;
-      --text-muted: #71717a;
-      --primary: #09090b;
-      --primary-hover: #27272a;
-      --danger: #ef4444;
-      --danger-bg: rgba(239, 68, 68, 0.05);
-      --danger-border: rgba(239, 68, 68, 0.15);
+      --wu-bg: #F5F5F7;
+      --wu-surface: #FFFFFF;
+      --wu-surface2: #FFFFFF;
+      --wu-input: #FFFFFF;
+      --wu-iconSurface: #F5F5F7;
+      --wu-border: #E5E5EA;
+      --wu-borderStrong: #D2D2D7;
+      --wu-divider: #E5E5EA;
+      --wu-text: #1D1D1F;
+      --wu-textMuted: #6E6E73;
+      --wu-textSubtle: #8E8E93;
+      --wu-accent: #0071E3;
+      --wu-accentText: #0058B0;
+      --wu-accentSubtle: rgba(0, 113, 227, 0.09);
+      --wu-accentRing: rgba(0, 113, 227, 0.18);
+      --wu-success: #248A3D;
+      --wu-successBg: rgba(36, 138, 61, 0.10);
+      --wu-successBorder: rgba(36, 138, 61, 0.25);
+      --wu-warning: #B25000;
+      --wu-danger: #D70015;
+      --wu-dangerBg: rgba(215, 0, 21, 0.08);
+      --wu-dangerBorder: rgba(215, 0, 21, 0.24);
+      --wu-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+      --wu-ease: cubic-bezier(0.32, 0.72, 0, 1);
+      --wu-font: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     }
 
-    /* Custom sleek scrollbar */
-    ::-webkit-scrollbar {
-      width: 6px;
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --wu-bg: #09090B;
+        --wu-surface: #121214;
+        --wu-surface2: #1C1C1E;
+        --wu-input: #18181B;
+        --wu-iconSurface: #F4F4F5;
+        --wu-border: rgba(255, 255, 255, 0.09);
+        --wu-borderStrong: rgba(255, 255, 255, 0.12);
+        --wu-divider: rgba(255, 255, 255, 0.07);
+        --wu-text: #F4F4F5;
+        --wu-textMuted: #A1A1AA;
+        --wu-textSubtle: #8E8E93;
+        --wu-accent: #0A84FF;
+        --wu-accentText: #60A5FA;
+        --wu-accentSubtle: rgba(10, 132, 255, 0.14);
+        --wu-accentRing: rgba(10, 132, 255, 0.24);
+        --wu-success: #34D399;
+        --wu-successBg: rgba(52, 211, 153, 0.12);
+        --wu-successBorder: rgba(52, 211, 153, 0.28);
+        --wu-warning: #FBBF24;
+        --wu-danger: #F87171;
+        --wu-dangerBg: rgba(248, 113, 113, 0.12);
+        --wu-dangerBorder: rgba(248, 113, 113, 0.28);
+        --wu-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+      }
     }
-    ::-webkit-scrollbar-track {
-      background: transparent;
-    }
-    ::-webkit-scrollbar-thumb {
-      background: #d4d4d8;
-      border-radius: 10px;
-    }
-    ::-webkit-scrollbar-thumb:hover {
-      background: #a1a1aa;
-    }
+
+    /* Sleek scrollbar */
+    ::-webkit-scrollbar { width: 5px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--wu-borderStrong); border-radius: 999px; }
 
     body {
-      width: 340px;
-      min-height: 200px;
-      font-family: system-ui, -apple-system, sans-serif;
-      background: var(--bg);
-      color: var(--text);
+      width: 356px;
+      min-height: 210px;
+      font-family: var(--wu-font);
+      background: var(--wu-bg);
+      color: var(--wu-text);
       font-size: 13px;
       line-height: 1.5;
-      border-radius: 16px;
+      -webkit-font-smoothing: antialiased;
     }
 
-    /* Header */
+    /* Header (H02 spec: Wordmark 22px tall in extension header) */
     .header {
       display: flex;
       align-items: center;
+      justify-content: space-between;
       gap: 12px;
-      padding: 16px 16px 14px;
-      border-bottom: 1px solid var(--card-border);
-      background: var(--card-bg);
-    }
-    
-    .logo-container {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      width: auto;
-      height: 30px;
-      border-radius: 8px;
-      background: transparent;
-    }
-    
-    .logo-star {
-      width: auto;
-      height: 100%;
+      min-height: 60px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--wu-divider);
+      background: var(--wu-surface);
     }
 
-    .header-text h1 { 
-      font-size: 13px; 
-      font-weight: 700; 
-      color: var(--text); 
-      letter-spacing: -0.015em;
+    .brand-lockup {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
     }
-    
-    .header-text p { 
-      font-size: 11px; 
-      color: var(--text-muted); 
-      margin-top: 1px; 
+
+    .logo-wordmark {
+      height: 22px;
+      width: auto;
+      display: block;
+      flex-shrink: 0;
+    }
+
+    .logo-dark { display: none; }
+    @media (prefers-color-scheme: dark) {
+      .logo-light { display: none; }
+      .logo-dark { display: block; }
+    }
+
+    .brand-divider {
+      width: 1px;
+      height: 20px;
+      background: var(--wu-divider);
+      flex-shrink: 0;
+    }
+
+    .header-text h1 {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--wu-text);
+      letter-spacing: -0.015em;
+      line-height: 1.2;
+    }
+
+    .header-text p {
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--wu-textMuted);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-top: 2px;
+      line-height: 1.1;
     }
 
     .status-dot {
-      margin-left: auto;
       width: 8px;
       height: 8px;
       border-radius: 50%;
-      background: #e4e4e7;
-      transition: background 0.3s;
+      background: var(--wu-borderStrong);
+      flex-shrink: 0;
+      transition: background 200ms ease, box-shadow 200ms ease;
     }
-    .status-dot.connected { 
-      background: #10b981; 
-      box-shadow: 0 0 8px rgba(16, 185, 129, 0.4);
+    .status-dot.connected {
+      background: var(--wu-success);
+      box-shadow: 0 0 0 3px var(--wu-successBg);
     }
 
     /* Content */
-    .content { padding: 14px 16px; }
+    .content { padding: 16px; }
 
-    /* Login form */
-    .form-group {
-      margin-bottom: 12px;
+    .login-heading {
+      margin-bottom: 14px;
     }
-    
+    .login-heading h2 {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--wu-text);
+    }
+    .login-heading p {
+      font-size: 12px;
+      color: var(--wu-textMuted);
+      margin-top: 2px;
+    }
+
+    /* Form fields (H06 + H07 spec: 44px touch height, radius 12, label 11/700 uppercase, 3px focus ring) */
+    .form-group { margin-bottom: 14px; }
+
     .form-group label {
       display: block;
-      font-size: 10px;
+      font-size: 11px;
       font-weight: 700;
-      color: var(--text-muted);
-      margin-bottom: 4px;
+      color: var(--wu-textMuted);
+      margin-bottom: 6px;
       text-transform: uppercase;
-      letter-spacing: 0.05em;
+      letter-spacing: 0.08em;
     }
-    
+
     .input-wrapper {
       position: relative;
       display: flex;
       align-items: center;
     }
-    
+
     .input-icon {
       position: absolute;
-      left: 10px;
-      width: 14px;
-      height: 14px;
-      color: var(--text-muted);
+      left: 12px;
+      width: 18px;
+      height: 18px;
+      color: var(--wu-textSubtle);
       pointer-events: none;
     }
-    
+
     .input-field {
       width: 100%;
-      padding: 8px 10px 8px 32px;
-      background: var(--input-bg);
-      border: 1px solid var(--input-border);
-      border-radius: 10px;
-      color: var(--text);
+      min-height: 44px;
+      padding: 10px 12px 10px 38px;
+      background: var(--wu-input);
+      border: 1px solid var(--wu-borderStrong);
+      border-radius: 12px;
+      color: var(--wu-text);
+      font-family: var(--wu-font);
       font-size: 13px;
       outline: none;
-      transition: all 0.15s ease;
+      transition: border-color 200ms ease, box-shadow 200ms ease;
     }
-    .input-field:focus { 
-      border-color: var(--input-focus); 
-      box-shadow: 0 0 0 1px var(--input-focus);
+    .input-field::placeholder {
+      color: var(--wu-textSubtle);
     }
-    
-    /* Hide native Edge password reveal icon to prevent double icons */
-    .input-field::-ms-reveal {
-      display: none;
+    .input-field:focus {
+      border-color: var(--wu-accent);
+      box-shadow: 0 0 0 3px var(--wu-accentRing);
     }
-    
+    .input-field:-webkit-autofill,
+    .input-field:-webkit-autofill:hover,
+    .input-field:-webkit-autofill:focus,
+    .input-field:-webkit-autofill:active {
+      -webkit-box-shadow: 0 0 0 1000px var(--wu-input) inset !important;
+      -webkit-text-fill-color: var(--wu-text) !important;
+      caret-color: var(--wu-accent) !important;
+      transition: background-color 5000000s ease-in-out 0s;
+    }
+    .input-field::-ms-reveal { display: none; }
+
     .password-toggle {
       position: absolute;
-      right: 10px;
-      width: 16px;
-      height: 16px;
-      color: var(--text-muted);
+      right: 4px;
+      width: 36px;
+      height: 36px;
+      border-radius: 8px;
+      color: var(--wu-textMuted);
       cursor: pointer;
       display: flex;
       align-items: center;
       justify-content: center;
-      transition: color 0.15s ease;
+      transition: color 200ms var(--wu-ease), background 200ms var(--wu-ease);
     }
+    .password-toggle svg { width: 18px; height: 18px; }
     .password-toggle:hover {
-      color: var(--text);
+      color: var(--wu-text);
+      background: var(--wu-accentSubtle);
     }
-    .input-field.has-toggle {
-      padding-right: 34px;
-    }
+    .input-field.has-toggle { padding-right: 42px; }
 
+    /* Buttons (H06 + H07 spec: min-height 44px, radius 12, active scale .97 opacity .88 200ms ease iOS) */
     .btn {
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 6px;
+      gap: 8px;
       width: 100%;
-      padding: 8px;
+      min-height: 44px;
+      padding: 10px 16px;
       border: none;
-      border-radius: 8px;
-      font-size: 12px;
-      font-weight: 700;
+      border-radius: 12px;
+      font-family: var(--wu-font);
+      font-size: 14px;
+      font-weight: 600;
       cursor: pointer;
-      transition: all 0.15s ease;
+      transition: transform 200ms var(--wu-ease), opacity 200ms var(--wu-ease), background 200ms ease;
     }
-    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
-    
-    .btn-primary { 
-      background: var(--primary); 
-      color: #ffffff; 
+    .btn:active:not(:disabled) {
+      transform: scale(0.97);
+      opacity: 0.88;
     }
-    .btn-primary:hover:not(:disabled) { 
-      background: var(--primary-hover); 
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .btn-primary {
+      background: var(--wu-accent);
+      color: #FFFFFF;
     }
-    
-    .btn-secondary {
-      background: #ffffff;
-      color: #030303;
-      border: 1px solid var(--card-border);
-    }
-    .btn-secondary:hover:not(:disabled) {
-      background: #f4f4f7;
+    .btn-primary:hover:not(:disabled) {
+      filter: brightness(0.94);
     }
 
-    /* Session list */
+    /* Eyebrow & Session Cards (H04 + H06: radius 16, padding 16, border, shadow) */
     .section-title {
-      font-size: 9px;
-      font-weight: 800;
-      color: var(--text-muted);
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--wu-textMuted);
       text-transform: uppercase;
       letter-spacing: 0.08em;
-      margin-bottom: 8px;
+      margin-bottom: 10px;
     }
 
     .session-card {
-      background: var(--card-bg);
-      border: 1px solid var(--card-border);
-      border-radius: 12px;
-      padding: 12px 14px;
-      margin-bottom: 10px;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.02);
+      background: var(--wu-surface);
+      border: 1px solid var(--wu-border);
+      border-radius: 16px;
+      padding: 16px;
+      margin-bottom: 12px;
+      box-shadow: var(--wu-shadow);
     }
-    
+    .session-card:last-child { margin-bottom: 0; }
+
     .session-header {
       display: flex;
       align-items: center;
-      gap: 10px;
-      margin-bottom: 10px;
+      gap: 12px;
+      margin-bottom: 12px;
     }
-    
+
     .platform-icon-container {
       display: flex;
       align-items: center;
       justify-content: center;
-      width: 32px;
-      height: 32px;
-      border-radius: 8px;
-      background: #f4f4f7;
-      border: 1px solid #e4e4e7;
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: var(--wu-iconSurface);
+      border: 1px solid var(--wu-border);
       flex-shrink: 0;
     }
-    
-    .platform-icon {
-      width: 18px;
-      height: 18px;
-    }
-    
+
+    .platform-icon { width: 18px; height: 18px; }
+
     .session-title-group {
       display: flex;
       flex-direction: column;
       align-items: flex-start;
-      gap: 2px;
+      gap: 4px;
+      min-width: 0;
     }
-    
+
     .session-name {
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--text);
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--wu-text);
+      line-height: 1.2;
     }
-    
+
+    /* Badge (H04 + H06 spec: 10/700, 0.06em, uppercase, padding 2x8, radius 6) */
     .session-status-badge {
       display: inline-flex;
       align-items: center;
-      width: fit-content;
-      max-width: fit-content;
-      align-self: flex-start;
-      padding: 1px 5px;
-      border-radius: 99px;
-      background: #e2f5b8;
-      color: #132502;
-      font-size: 9px;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--wu-successBg);
+      color: var(--wu-success);
+      border: 1px solid var(--wu-successBorder);
+      font-size: 10px;
       font-weight: 700;
-      border: 1px solid rgba(19, 37, 2, 0.15);
-      line-height: 1.1;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      line-height: 1.2;
     }
-    
+
     .session-details {
       display: flex;
       flex-direction: column;
-      gap: 5px;
-      margin-bottom: 10px;
-      padding-bottom: 10px;
-      border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+      gap: 6px;
+      margin-bottom: 14px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--wu-divider);
     }
-    
+
     .detail-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      font-size: 11px;
-      color: var(--text-muted);
-      padding: 1.5px 0;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--wu-textMuted);
     }
-    
+
     .detail-row span:last-child {
-      color: var(--text);
+      color: var(--wu-text);
       font-weight: 600;
+      text-align: right;
+      max-width: 195px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
 
     .no-sessions {
       text-align: center;
-      padding: 24px 12px;
-      background: var(--card-bg);
-      border: 1px dashed var(--card-border);
-      border-radius: 12px;
-      color: var(--text-muted);
+      padding: 24px 16px;
+      background: var(--wu-surface);
+      border: 1px dashed var(--wu-borderStrong);
+      border-radius: 16px;
+      color: var(--wu-textMuted);
       font-size: 12px;
       line-height: 1.6;
     }
-    .no-sessions strong { 
-      display: block; 
-      color: var(--text); 
+    .no-sessions strong {
+      display: block;
+      color: var(--wu-text);
       margin-bottom: 4px;
-      font-size: 12px;
+      font-size: 13px;
+      font-weight: 700;
     }
 
     /* Error */
     .error-msg {
-      background: var(--danger-bg);
-      border: 1px solid var(--danger-border);
-      border-radius: 8px;
-      padding: 8px 10px;
-      color: var(--danger);
-      font-size: 11px;
-      margin-top: 10px;
+      background: var(--wu-dangerBg);
+      border: 1px solid var(--wu-dangerBorder);
+      border-radius: 10px;
+      padding: 10px 12px;
+      color: var(--wu-danger);
+      font-size: 12px;
+      font-weight: 500;
+      margin-bottom: 12px;
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 8px;
     }
+    .error-msg svg { flex-shrink: 0; }
 
     /* Current site */
     .current-site-banner {
-      background: #ffffff;
-      border: 1px solid var(--card-border);
-      border-radius: 8px;
-      padding: 6px 12px;
-      margin-bottom: 12px;
-      font-size: 11px;
-      color: var(--text-muted);
+      background: var(--wu-surface);
+      border: 1px solid var(--wu-border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      margin-bottom: 14px;
+      font-size: 12px;
+      color: var(--wu-textMuted);
       display: flex;
       justify-content: space-between;
       align-items: center;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.02);
+      gap: 8px;
+      box-shadow: var(--wu-shadow);
     }
-    .current-site-banner span {
-      color: var(--text);
+    .current-site-banner.detected {
+      background: var(--wu-successBg);
+      border-color: var(--wu-successBorder);
+    }
+    .site-detected-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--wu-success);
+      font-weight: 700;
+      min-width: 0;
+    }
+    .site-detected-icon {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      background: var(--wu-iconSurface);
+      flex-shrink: 0;
+    }
+    .site-detected-icon .platform-icon {
+      width: 14px;
+      height: 14px;
+    }
+    .site-pill {
+      font-size: 10px;
+      color: var(--wu-success);
+      background: var(--wu-surface);
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      border: 1px solid var(--wu-successBorder);
+      flex-shrink: 0;
+    }
+    .site-host {
       font-weight: 600;
+      color: var(--wu-text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
 
     /* Footer */
@@ -357,89 +515,112 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      border-top: 1px solid var(--card-border);
-      background: var(--card-bg);
+      border-top: 1px solid var(--wu-divider);
+      background: var(--wu-surface);
     }
-    
+
     .user-info {
       display: flex;
       align-items: center;
       gap: 8px;
-      max-width: 220px;
+      max-width: 225px;
+      min-width: 0;
     }
-    
+
     .user-avatar {
       display: flex;
       align-items: center;
       justify-content: center;
-      width: 22px;
-      height: 22px;
+      width: 24px;
+      height: 24px;
       border-radius: 50%;
-      background: #e4e4e7;
-      border: 1px solid #d4d4d8;
-      color: var(--text);
-      font-size: 10px;
+      background: var(--wu-accentSubtle);
+      border: 1px solid var(--wu-border);
+      color: var(--wu-accentText);
+      font-size: 11px;
       font-weight: 700;
       text-transform: uppercase;
+      flex-shrink: 0;
     }
-    
-    .footer-email { 
-      font-size: 11px; 
-      color: var(--text-muted); 
-      overflow: hidden; 
-      text-overflow: ellipsis; 
-      white-space: nowrap; 
+
+    .footer-email {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--wu-textMuted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
-    
+
     .logout-btn {
-      font-size: 11px;
+      font-family: var(--wu-font);
+      font-size: 12px;
       font-weight: 600;
-      color: var(--text-muted);
+      color: var(--wu-textMuted);
       background: none;
-      border: none;
+      border: 1px solid transparent;
       cursor: pointer;
-      padding: 2px 6px;
-      border-radius: 4px;
-      transition: color 0.15s;
+      min-height: 36px;
+      padding: 0 10px;
+      border-radius: 10px;
+      transition: color 200ms var(--wu-ease), background 200ms var(--wu-ease), transform 200ms var(--wu-ease);
     }
-    .logout-btn:hover { 
-      color: var(--danger); 
+    .logout-btn:hover {
+      color: var(--wu-danger);
+      background: var(--wu-dangerBg);
+    }
+    .logout-btn:active {
+      transform: scale(0.97);
+      opacity: 0.88;
     }
 
     .hidden { display: none !important; }
-    .spinner { 
-      display: inline-block; 
-      animation: spin 0.8s linear infinite; 
-      width: 12px;
-      height: 12px;
+    .spinner {
+      display: inline-block;
+      animation: spin 0.8s linear infinite;
+      width: 14px;
+      height: 14px;
       border: 2px solid currentColor;
       border-right-color: transparent;
       border-radius: 50%;
     }
     @keyframes spin { to { transform: rotate(360deg); } }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        transition-duration: 0ms !important;
+        animation-duration: 0.001ms !important;
+      }
+    }
   </style>
 </head>
 <body>
-  <!-- Header -->
+  <!-- Header with Official 22px Stacked Wordmark -->
   <div class="header">
-    <div class="logo-container">
-      <img src="../../icons/icon32.png" alt="WithUs Logo" style="width: 26px; height: 26px; border-radius: 6px; display: block;" />
+    <div class="brand-lockup">
+      <img src="../icons/withus-logo-dark.svg" class="logo-wordmark logo-light" alt="WithUs" />
+      <img src="../icons/withus-logo-white.svg" class="logo-wordmark logo-dark" alt="WithUs" />
+      <div class="brand-divider"></div>
+      <div class="header-text">
+        <h1>Vault</h1>
+        <p>Delegated Access</p>
+      </div>
     </div>
-    <div class="header-text">
-      <h1>WithUs Vault</h1>
-      <p>Delegated Credential Access</p>
-    </div>
-    <div class="status-dot" id="status-dot"></div>
+    <div class="status-dot" id="status-dot" title="Connection status"></div>
   </div>
 
   <!-- Login View -->
   <div id="login-view" class="content hidden">
+    <div class="login-heading">
+      <h2>Sign In</h2>
+      <p>Authenticate with your WithUs workspace account.</p>
+    </div>
     <div class="form-group">
-      <label for="email">Email</label>
+      <label for="email">Email Address</label>
       <div class="input-wrapper">
-        <svg class="input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/>
-          <polyline points="22,6 12,13 2,6"/>
+        <svg class="input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="5" width="18" height="14" rx="2"/>
+          <path d="m3 7 9 6 9-6"/>
         </svg>
         <input type="email" id="email" class="input-field" placeholder="you@company.com" autocomplete="email" />
       </div>
@@ -447,29 +628,31 @@
     <div class="form-group">
       <label for="password">Password</label>
       <div class="input-wrapper">
-        <svg class="input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-          <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+        <svg class="input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="4" y="11" width="16" height="10" rx="2"/>
+          <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
         </svg>
-        <input type="password" id="password" class="input-field has-toggle" placeholder="••••••••" autocomplete="current-password" />
-        <div class="password-toggle" id="toggle-password" title="Toggle password visibility">
-          <svg id="eye-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-            <circle cx="12" cy="12" r="3"></circle>
+        <input type="password" id="password" class="input-field has-toggle" placeholder="Enter your password" autocomplete="current-password" />
+        <div class="password-toggle" id="toggle-password" title="Toggle password visibility" role="button" tabindex="0">
+          <svg id="eye-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/>
+            <circle cx="12" cy="12" r="3"/>
           </svg>
         </div>
       </div>
     </div>
     <div class="error-msg hidden" id="login-error"></div>
     <button class="btn btn-primary" id="login-btn">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M13.8 12H3"/></svg>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 12h14M13 6l6 6-6 6"/>
+      </svg>
       Sign in to WithUs
     </button>
   </div>
 
   <!-- Sessions View -->
   <div id="sessions-view" class="content hidden">
-    <div class="current-site-banner" id="current-site"></div>
+    <div class="current-site-banner hidden" id="current-site"></div>
     <h2 class="section-title">Active Delegated Sessions</h2>
     <div id="sessions-list"></div>
   </div>

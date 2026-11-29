@@ -59,6 +59,14 @@ async function build() {
         fs.copyFileSync(`icons/${file}`, `dist/icons/${file}`);
       }
     }
+
+    // Copy bundled fonts if they exist
+    if (fs.existsSync('fonts')) {
+      if (!fs.existsSync('dist/fonts')) fs.mkdirSync('dist/fonts', { recursive: true });
+      for (const file of fs.readdirSync('fonts')) {
+        fs.copyFileSync(`fonts/${file}`, `dist/fonts/${file}`);
+      }
+    }
   });
   
   console.log('[WITHUS Extension] Build complete');

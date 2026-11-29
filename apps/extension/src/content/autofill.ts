@@ -345,20 +345,20 @@ function showToast(message: string, isError = false): void {
       'top:24px',
       'right:24px',
       'z-index:2147483647',
-      'background:#030303',
-      'color:#ffffff',
-      'border-radius:8px',
-      'padding:12px 20px',
-      'font-family:system-ui,sans-serif',
+      'background:#121214',
+      'color:#F4F4F5',
+      'border-radius:12px',
+      'padding:12px 16px',
+      "font-family:'Plus Jakarta Sans',system-ui,-apple-system,sans-serif",
       'font-size:13px',
       'font-weight:600',
-      'box-shadow:0 10px 40px rgba(0,0,0,0.5)',
+      'box-shadow:0 8px 28px rgba(0,0,0,0.45)',
       'display:flex',
       'align-items:center',
       'gap:10px',
       'user-select:none',
-      'border:1px solid rgba(255,255,255,0.15)',
-      'transition:opacity 0.3s ease, transform 0.3s ease',
+      'border:1px solid rgba(255,255,255,0.12)',
+      'transition:opacity 0.2s cubic-bezier(0.32,0.72,0,1), transform 0.2s cubic-bezier(0.32,0.72,0,1)',
       'opacity:0',
       'transform:translateY(-10px)',
     ].join(';');
@@ -371,17 +371,19 @@ function showToast(message: string, isError = false): void {
     });
   }
 
-  const icon = isError ? '❌' : '<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#22c55e;flex-shrink:0"></span>';
+  const icon = isError
+    ? '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#F87171;flex-shrink:0"></span>'
+    : '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#34D399;flex-shrink:0"></span>';
   toast.innerHTML = `${icon} ${message}`;
   
   if (isError) {
-    toast.style.background = '#030303';
-    toast.style.border = '1px solid rgba(239, 68, 68, 0.4)';
-    toast.style.color = '#ef4444';
+    toast.style.background = '#121214';
+    toast.style.border = '1px solid rgba(248, 113, 113, 0.35)';
+    toast.style.color = '#F87171';
   } else {
-    toast.style.background = '#030303';
-    toast.style.border = '1px solid rgba(255,255,255,0.15)';
-    toast.style.color = '#ffffff';
+    toast.style.background = '#121214';
+    toast.style.border = '1px solid rgba(255,255,255,0.12)';
+    toast.style.color = '#F4F4F5';
   }
 
   if (toastTimeout) clearTimeout(toastTimeout);
