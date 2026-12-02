@@ -7,6 +7,7 @@ import {
   Body,
   UseGuards,
   Request,
+  Query,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { IntegrationProvider } from '@prisma/client';
@@ -80,12 +81,18 @@ export class IntegrationsController {
   getOAuthUrl(
     @Param('orgId') orgId: string,
     @Param('provider') provider: IntegrationProvider,
+    @Query('client') client?: string,
   ) {
     // Generate a random state or CSRF token if needed, passing a dummy 'state' for now
     const state = Buffer.from(
       JSON.stringify({ orgId, provider, ts: Date.now() }),
     ).toString('base64');
-    return this.integrationsService.getOAuthUrl(orgId, provider, state);
+    return this.integrationsService.getOAuthUrl(
+      orgId,
+      provider,
+      state,
+      client === 'mobile',
+    );
   }
 
   /**
@@ -102,12 +109,14 @@ export class IntegrationsController {
     @Param('provider') provider: IntegrationProvider,
     @Request() req: RequestWithUser,
     @Body(new ZodValidationPipe(OAuthCallbackSchema)) dto: OAuthCallbackDto,
+    @Query('client') client?: string,
   ) {
     return this.integrationsService.handleOAuthCallback(
       orgId,
       req.user.id,
       provider,
       dto.code,
+      client === 'mobile',
     );
   }
 

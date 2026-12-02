@@ -41,6 +41,8 @@ export function csrfMiddleware(
   }
   const isAuthEndpoint =
     req.path.includes('/auth/login') ||
+    // Mobile Google sign-in: body-only (Google ID token in, tokens out), sets no cookies.
+    req.path.includes('/auth/google/mobile') ||
     req.path.includes('/auth/logout') ||
     req.path.includes('/auth/refresh') ||
     req.path.includes('/auth/register') ||

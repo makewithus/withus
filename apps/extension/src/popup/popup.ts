@@ -20,7 +20,7 @@ const statusDot = document.getElementById('status-dot')!;
 const emailInput = document.getElementById('email') as HTMLInputElement;
 const passwordInput = document.getElementById('password') as HTMLInputElement;
 const togglePasswordBtn = document.getElementById('toggle-password') as HTMLDivElement;
-const eyeIcon = document.getElementById('eye-icon') as SVGElement;
+const eyeIcon = document.getElementById('eye-icon') as unknown as SVGElement;
 const loginBtn = document.getElementById('login-btn') as HTMLButtonElement;
 const loginError = document.getElementById('login-error')!;
 

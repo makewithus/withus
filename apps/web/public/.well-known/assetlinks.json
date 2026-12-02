@@ -1,0 +1,15 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.withus.securebrowser",
+      "sha256_cert_fingerprints": [
+        "FA:C6:17:45:DC:09:03:78:6F:B9:ED:E6:2A:96:2B:39:9F:73:48:F0:BB:6F:89:9B:83:32:66:75:91:03:3B:9C",
+        "53:EA:24:10:A9:BC:9D:16:11:CD:A8:1B:D0:99:02:14:7B:3B:10:88:0A:F3:21:0D:D5:14:8A:D8:25:BF:36:7D"
+      ]
+    }
+  }
+]

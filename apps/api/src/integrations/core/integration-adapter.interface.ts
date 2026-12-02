@@ -17,19 +17,37 @@ export interface HealthCheckResult {
  * For example, mapping a user's email to their GitHub username.
  */
 export interface IProviderIdentityResolver {
-  resolvePrincipalId(user: { id: string; email: string; providerProfiles?: unknown }): string;
+  resolvePrincipalId(user: {
+    id: string;
+    email: string;
+    providerProfiles?: unknown;
+  }): string;
 }
 
 /**
  * Providers that support OAuth 2.0 flow implement this interface.
  */
-export interface IOAuthProvider {
-  buildAuthorizationUrl(state: string): string;
-  exchangeCodeAndStore(organizationId: string, userId: string, code: string): Promise<{ grantedEmail: string }>;
+/** mobile: use the app's return address (see GmailAdapter.redirectUri) instead of the web one. */
+export interface OAuthFlowOptions {
+  mobile?: boolean;
 }
 
-export function isOAuthProvider(adapter: IIntegrationAdapter): adapter is IIntegrationAdapter & IOAuthProvider {
-  return 'buildAuthorizationUrl' in adapter && 'exchangeCodeAndStore' in adapter;
+export interface IOAuthProvider {
+  buildAuthorizationUrl(state: string, options?: OAuthFlowOptions): string;
+  exchangeCodeAndStore(
+    organizationId: string,
+    userId: string,
+    code: string,
+    options?: OAuthFlowOptions,
+  ): Promise<{ grantedEmail: string }>;
+}
+
+export function isOAuthProvider(
+  adapter: IIntegrationAdapter,
+): adapter is IIntegrationAdapter & IOAuthProvider {
+  return (
+    'buildAuthorizationUrl' in adapter && 'exchangeCodeAndStore' in adapter
+  );
 }
 
 /**
@@ -44,7 +62,9 @@ export interface IIntegrationAdapter {
    * Validate that the supplied PAT is accepted by the provider.
    * Returns the account identity on success, throws on failure.
    */
-  validateToken(token: string): Promise<{ identity: string; meta?: Record<string, unknown> }>;
+  validateToken(
+    token: string,
+  ): Promise<{ identity: string; meta?: Record<string, unknown> }>;
 
   /**
    * Ping the provider API and confirm the stored token is still valid.
@@ -61,7 +81,10 @@ export interface IIntegrationAdapter {
    * Grant access to a resource for a specified principal (email/username).
    * Returns a provider-specific reference ID so the grant can be tracked.
    */
-  grantAccess(token: string, input: GrantAccessInput): Promise<GrantAccessResult>;
+  grantAccess(
+    token: string,
+    input: GrantAccessInput,
+  ): Promise<GrantAccessResult>;
 
   /**
    * Revoke previously granted access.
@@ -78,7 +101,8 @@ export interface IntegrationResource {
   type: 'TEAM' | 'ORGANIZATION' | 'REPOSITORY' | 'PROJECT' | 'ACCOUNT';
 }
 
-export type IntegrationResourceType = 'TEAM' | 'ORGANIZATION' | 'REPOSITORY' | 'PROJECT' | 'ACCOUNT';
+export type IntegrationResourceType =
+  'TEAM' | 'ORGANIZATION' | 'REPOSITORY' | 'PROJECT' | 'ACCOUNT';
 
 export interface GrantAccessInput {
   resourceId: string;

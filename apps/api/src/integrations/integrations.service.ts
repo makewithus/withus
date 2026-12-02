@@ -149,6 +149,7 @@ export class IntegrationsService {
     organizationId: string,
     provider: IntegrationProvider,
     state: string,
+    mobile = false,
   ) {
     const adapter = this.registry.getAdapter(provider);
 
@@ -158,7 +159,11 @@ export class IntegrationsService {
       'buildAuthorizationUrl' in adapter &&
       typeof adapter.buildAuthorizationUrl === 'function'
     ) {
-      return { url: adapter.buildAuthorizationUrl(state) };
+      try {
+        return { url: adapter.buildAuthorizationUrl(state, { mobile }) };
+      } catch (err: unknown) {
+        throw new BadRequestException((err as Error).message);
+      }
     }
     throw new BadRequestException(
       `Provider ${provider} does not support OAuth`,
@@ -170,6 +175,7 @@ export class IntegrationsService {
     userId: string,
     provider: IntegrationProvider,
     code: string,
+    mobile = false,
   ) {
     const adapter = this.registry.getAdapter(provider);
 
@@ -182,6 +188,7 @@ export class IntegrationsService {
           organizationId,
           userId,
           code,
+          { mobile },
         );
         this.eventEmitter.emit('integration.connected', {
           organizationId,

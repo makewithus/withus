@@ -142,7 +142,7 @@ async function initEnforcer() {
 
   // Aggregate restrictions for all mapped restriction rules
   for (const cap of restrictionsToApply) {
-    const restriction = config.capabilityRestrictions[cap];
+    const restriction = config.capabilityRestrictions?.[cap];
     if (restriction) {
       if (restriction.hideElementsCSS) {
         stylesToInject.push(...restriction.hideElementsCSS);

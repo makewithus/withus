@@ -257,4 +257,102 @@ describe('AuthService', () => {
       expect(AuthService.parseGoogleState(noCsrf)).toBeNull();
     });
   });
+  describe('handleGoogleIdTokenAuth() (mobile)', () => {
+    const realFetch = global.fetch;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const goodClaims = {
+      aud: 'test-client-id',
+      iss: 'https://accounts.google.com',
+      exp: String(nowSec + 600),
+      sub: 'google-sub-1',
+      email: 'User@Test.com',
+      email_verified: 'true',
+      name: 'Test User',
+    };
+    const mockTokenInfo = (body: unknown, ok = true) => {
+      global.fetch = jest.fn().mockResolvedValue({
+        ok,
+        json: async () => body,
+      }) as any;
+    };
+
+    afterEach(() => {
+      global.fetch = realFetch;
+    });
+
+    it.each([
+      ['wrong audience', { ...goodClaims, aud: 'someone-elses-client' }],
+      ['wrong issuer', { ...goodClaims, iss: 'https://evil.com' }],
+      ['expired token', { ...goodClaims, exp: String(nowSec - 10) }],
+      ['missing subject', { ...goodClaims, sub: undefined }],
+    ])('rejects %s without touching the database', async (_label, claims) => {
+      mockTokenInfo(claims);
+      mockPrismaService.user.findFirst = jest.fn();
+      await expect(
+        service.handleGoogleIdTokenAuth('x'.repeat(40)),
+      ).rejects.toMatchObject({ code: 'google_failed' });
+      expect(mockPrismaService.user.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('rejects a token Google refuses', async () => {
+      mockTokenInfo({ error: 'invalid_token' }, false);
+      await expect(
+        service.handleGoogleIdTokenAuth('x'.repeat(40)),
+      ).rejects.toMatchObject({ code: 'google_failed' });
+    });
+
+    it('rejects an unverified email', async () => {
+      mockTokenInfo({ ...goodClaims, email_verified: 'false' });
+      await expect(
+        service.handleGoogleIdTokenAuth('x'.repeat(40)),
+      ).rejects.toMatchObject({ code: 'google_email_unverified' });
+    });
+
+    it('logs an existing user in with the login() response shape and web-session rules', async () => {
+      mockTokenInfo(goodClaims);
+      const existing = {
+        id: 'u-1',
+        email: 'user@test.com',
+        fullName: 'Test User',
+        isActive: true,
+        deletedAt: null,
+        emailVerifiedAt: new Date(),
+        providerProfiles: {},
+      };
+      mockPrismaService.user.findFirst = jest.fn().mockResolvedValue(existing);
+      mockPrismaService.user.update = jest.fn().mockResolvedValue(existing);
+      (mockUsersService as any).findById = jest
+        .fn()
+        .mockResolvedValue(existing);
+      mockPrismaService.organizationMember.findFirst = jest
+        .fn()
+        .mockResolvedValue({
+          organizationId: 'org-1',
+          role: 'OWNER',
+          organization: { id: 'org-1', name: 'Test Org' },
+        });
+
+      const res = await service.handleGoogleIdTokenAuth(
+        'x'.repeat(40),
+        '1.2.3.4',
+        'ua',
+      );
+
+      expect(res.accessToken).toBe('mock-access-token');
+      expect(typeof res.refreshToken).toBe('string');
+      expect(res.user).toMatchObject({ id: 'u-1', email: 'user@test.com' });
+      expect(res.organization).toMatchObject({ id: 'org-1', role: 'OWNER' });
+      expect(res.isNewUser).toBe(false);
+      expect(mockPrismaService.refreshToken.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ deviceInfo: { client: 'web' } }),
+        }),
+      );
+      expect(global.fetch).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'https://oauth2.googleapis.com/tokeninfo?id_token=',
+        ),
+      );
+    });
+  });
 });

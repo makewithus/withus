@@ -732,7 +732,49 @@ export class AuthService {
     userAgent?: string,
   ) {
     const profile = await this.fetchGoogleProfile(code);
+    return this.completeGoogleAuth(profile, redirect, ipAddress, userAgent);
+  }
 
+  /**
+   * POST /auth/google/mobile — native mobile Google sign-in.
+   * Verifies a Google ID token minted for our own OAuth client (aud = GOOGLE_CLIENT_ID),
+   * then runs the exact same find/create + session rules as the web Google flow.
+   * Returns the login() response shape so the mobile app stores it like a password login.
+   */
+  async handleGoogleIdTokenAuth(
+    idToken: string,
+    ipAddress?: string,
+    userAgent?: string,
+  ) {
+    const profile = await this.verifyGoogleIdToken(idToken);
+    const result = await this.completeGoogleAuth(
+      profile,
+      '/dashboard',
+      ipAddress,
+      userAgent,
+    );
+    const context = await this.getSessionContext(result.userId);
+    return {
+      accessToken: result.accessToken,
+      refreshToken: result.refreshToken,
+      user: context.user,
+      organization: context.organization,
+      isNewUser: result.isNewUser,
+    };
+  }
+
+  private async completeGoogleAuth(
+    profile: {
+      sub: string;
+      email?: string;
+      email_verified?: boolean;
+      name?: string;
+      picture?: string;
+    },
+    redirect: string,
+    ipAddress?: string,
+    userAgent?: string,
+  ) {
     if (!profile.email) {
       throw new GoogleOAuthError('google_failed');
     }
@@ -855,6 +897,50 @@ export class AuthService {
       refreshToken: rawToken,
       redirect: finalRedirect,
       isNewUser,
+      userId: user.id,
+    };
+  }
+
+  /** Validates a Google ID token with Google's tokeninfo endpoint (checks signature server-side). */
+  private async verifyGoogleIdToken(idToken: string) {
+    const { clientId } = this.getGoogleOAuthConfig();
+    if (!clientId) {
+      throw new GoogleOAuthError('google_not_configured');
+    }
+
+    const res = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`,
+    );
+    if (!res.ok) {
+      throw new GoogleOAuthError('google_failed');
+    }
+
+    const claims = (await res.json()) as {
+      aud?: string;
+      iss?: string;
+      exp?: string;
+      sub?: string;
+      email?: string;
+      email_verified?: string | boolean;
+      name?: string;
+      picture?: string;
+    };
+
+    const validIssuer =
+      claims.iss === 'accounts.google.com' ||
+      claims.iss === 'https://accounts.google.com';
+    const notExpired = Number(claims.exp) * 1000 > Date.now();
+    if (claims.aud !== clientId || !validIssuer || !notExpired || !claims.sub) {
+      throw new GoogleOAuthError('google_failed');
+    }
+
+    return {
+      sub: claims.sub,
+      email: claims.email,
+      email_verified:
+        claims.email_verified === true || claims.email_verified === 'true',
+      name: claims.name,
+      picture: claims.picture,
     };
   }
 

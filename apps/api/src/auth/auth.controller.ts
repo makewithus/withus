@@ -325,6 +325,43 @@ export class AuthController {
   async session(@Req() req: Request) {
     return this.authService.getSessionContext((req as any).user.id);
   }
+
+  /**
+   * POST /api/v1/auth/google/mobile
+   * Native mobile "Sign in with Google": exchanges a Google ID token for WITHUS
+   * tokens in the response body (no cookies), same shape as POST /login.
+   * The web redirect flow above is unchanged.
+   */
+  @Post('google/mobile')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Mobile Google sign-in with a Google ID token' })
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  async googleMobile(
+    @Body() body: { idToken?: unknown },
+    @Req() req: Request,
+    @Ip() ip: string,
+  ) {
+    const idToken = body?.idToken;
+    if (
+      typeof idToken !== 'string' ||
+      idToken.length < 20 ||
+      idToken.length > 4096
+    ) {
+      throw new UnauthorizedException('google_failed');
+    }
+    try {
+      return await this.authService.handleGoogleIdTokenAuth(
+        idToken,
+        ip,
+        req.headers['user-agent'],
+      );
+    } catch (err: unknown) {
+      if (!(err instanceof GoogleOAuthError)) {
+        this.logger.error('Mobile Google sign-in failed', err as Error);
+      }
+      throw new UnauthorizedException(googleErrorCode(err));
+    }
+  }
 }
 
 const GOOGLE_STATE_COOKIE = 'sdap_oauth_state';
