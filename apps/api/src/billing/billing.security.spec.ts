@@ -157,6 +157,25 @@ describe('BillingService — Security Regression Tests', () => {
       expect(mockHdfc.createSessionWithMandate).toHaveBeenCalledWith(
         expect.objectContaining({ customer_phone: '9876543210' }),
       );
+      // Web checkout keeps the web order prefix
+      expect(result.orderId).toMatch(/^wPM/);
+    });
+
+    it('mobile-app checkout uses the aPM order prefix (return goes to the app)', async () => {
+      const result = await service.initiatePayment(
+        ...(Object.values(baseInitiateArgs) as [
+          string,
+          string,
+          'PRO',
+          'MONTHLY',
+        ]),
+        '9876543210',
+        { mobile: true },
+      );
+      expect(result.orderId).toMatch(/^aPM/);
+      expect(mockHdfc.createSessionWithMandate).toHaveBeenCalledWith(
+        expect.objectContaining({ order_id: result.orderId }),
+      );
     });
 
     it('rejects an empty phone string', async () => {

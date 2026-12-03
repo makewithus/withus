@@ -78,6 +78,18 @@ export interface CheckoutReconcileSummary {
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 /** Generate a unique HDFC-compatible ID: strictly ≤ 20 chars, alphanumeric, non-sequential, starts with a letter */
+/**
+ * Order-ID prefix for checkouts started from the WITHUS mobile app. The return-URL handler
+ * sends these customers to the app's return page instead of the web pricing page.
+ * Web orders keep 'wPM'. Nothing else reads the prefix.
+ */
+export const MOBILE_ORDER_PREFIX = 'aPM';
+
+/** True when an HDFC order id was created by a mobile-app checkout. */
+export function isMobileOrderId(orderId: unknown): boolean {
+  return typeof orderId === 'string' && orderId.startsWith(MOBILE_ORDER_PREFIX);
+}
+
 export function generateHdfcId(prefix: string): string {
   // prefix e.g. 'wPM' (3 chars) + 16 crypto random alphanumeric chars = 19 chars total (always < 21)
   const randomChars = crypto
@@ -187,6 +199,7 @@ export class BillingService {
     plan: PlanTier,
     billingCycle: BillingCycle,
     customerPhone?: string,
+    options: { mobile?: boolean } = {},
   ): Promise<{ paymentLink: string; orderId: string }> {
     let resolvedPhone = customerPhone?.trim();
 
@@ -269,7 +282,9 @@ export class BillingService {
     const { baseAmount, extraUsers, extraUserRate, totalAmount } = billing;
 
     // Generate stable IDs
-    const orderId = generateHdfcId('wPM'); // Payment order ID
+    const orderId = generateHdfcId(
+      options.mobile ? MOBILE_ORDER_PREFIX : 'wPM',
+    ); // Payment order ID
     const mandateId = generateHdfcId('mnd'); // Mandate ID — stored on Subscription
     const customerId = `cust-${organizationId.substring(0, 8)}`;
 

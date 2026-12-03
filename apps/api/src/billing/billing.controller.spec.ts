@@ -73,4 +73,36 @@ describe('BillingController — HDFC return URL routing', () => {
     );
     expect(billingService.handleReturn).toHaveBeenCalledWith(params);
   });
+
+  it('mobile-app orders (aPM) return to the app page, same query', async () => {
+    billingService.handleReturn.mockResolvedValue({
+      success: true,
+      orderId: 'aPMROUTE00000001',
+      redirectPath: '/pricing?success=true&order_id=aPMROUTE00000001',
+    });
+    const res = await request(app.getHttpServer())
+      .get('/billing/return')
+      .query({ ...params, order_id: 'aPMROUTE00000001' });
+
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe(
+      'https://app.example.com/m/billing-return.html?success=true&order_id=aPMROUTE00000001',
+    );
+  });
+
+  it('mobile-app error returns also go to the app page', async () => {
+    billingService.handleReturn.mockResolvedValue({
+      success: false,
+      orderId: 'aPMROUTE00000001',
+      redirectPath: '/pricing?error=payment_validation_failed',
+    });
+    const res = await request(app.getHttpServer())
+      .post('/billing/return')
+      .type('form')
+      .send({ ...params, order_id: 'aPMROUTE00000001' });
+
+    expect(res.headers.location).toBe(
+      'https://app.example.com/m/billing-return.html?error=payment_validation_failed',
+    );
+  });
 });

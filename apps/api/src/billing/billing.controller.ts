@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
-import { BillingService } from './billing.service';
+import { BillingService, isMobileOrderId } from './billing.service';
 import { HdfcWebhookGuard } from './hdfc/hdfc-webhook.guard';
 import { InitiateBillingDto, CancelSubscriptionDto } from './dto/billing.dto';
 import { EntitlementService } from './subscription/entitlement.service';
@@ -53,6 +53,7 @@ export class BillingController {
     @Param('orgId') orgId: string,
     @Body() dto: InitiateBillingDto,
     @Req() req: Request & { user: { userId: string; email: string } },
+    @Query('client') client?: string,
   ) {
     return this.billingService.initiatePayment(
       orgId,
@@ -60,6 +61,7 @@ export class BillingController {
       dto.plan,
       dto.billingCycle,
       dto.phone,
+      { mobile: client === 'mobile' },
     );
   }
 
@@ -176,7 +178,11 @@ export class BillingController {
     const result = await this.billingService.handleReturn(params);
     // Redirect customer browser to frontend pricing page
     const appUrl = process.env.APP_URL ?? 'http://localhost:3000';
-    return res.redirect(`${appUrl}${result.redirectPath}`);
+    // Mobile-app checkouts go to a static page that reopens the app (same query; the app re-checks status itself)
+    const path = isMobileOrderId(result.orderId)
+      ? result.redirectPath.replace(/^\/pricing/, '/m/billing-return.html')
+      : result.redirectPath;
+    return res.redirect(`${appUrl}${path}`);
   }
 
   /**
