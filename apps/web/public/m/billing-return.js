@@ -1,11 +1,22 @@
 // Fallback for the WITHUS mobile app after an HDFC checkout started in the app.
 // Android normally opens this address straight in the app (App Links). If it doesn't,
 // this page hands the same address to the WITHUS app only (explicit package).
+// iPhone has no verified app links yet, so it gets a button to the app's withus:// address
+// (button only, no automatic jump: Safari shows an error if the app is not installed).
 (function () {
   var btn = document.getElementById('open-app');
   var title = document.getElementById('title');
   var message = document.getElementById('message');
-  var isAndroid = /Android/i.test(navigator.userAgent || '');
+  var ua = navigator.userAgent || '';
+  var isAndroid = /Android/i.test(ua);
+  // iPadOS reports itself as a Mac; touch support tells them apart.
+  var isIOS = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
+
+  if (isIOS) {
+    btn.setAttribute('href', 'withus://' + location.pathname.replace(/^\//, '') + location.search);
+    btn.className = 'btn';
+    return;
+  }
 
   if (!isAndroid) {
     title.textContent = 'Open WITHUS on your phone';
