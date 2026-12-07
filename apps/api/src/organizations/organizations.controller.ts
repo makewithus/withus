@@ -60,6 +60,17 @@ export class OrganizationsController {
     return { success: true, data: orgs.length > 0 ? orgs[0] : null };
   }
 
+  @Get('memberships')
+  @ApiOperation({
+    summary: 'List all active organization memberships with role',
+  })
+  async findMemberships(@Request() req: any) {
+    const memberships = await this.organizationsService.findMembershipsForUser(
+      req.user.id,
+    );
+    return { success: true, data: memberships };
+  }
+
   @RequirePermissions(Permission.ORGANIZATION_READ)
   @OrganizationContext('id')
   @Get(':id')
@@ -177,7 +188,10 @@ export class OrganizationsController {
   @RequirePermissions(Permission.MEMBER_REMOVE)
   @OrganizationContext('id')
   @Post(':id/members/:memberId/offboard')
-  @ApiOperation({ summary: 'Offboard a member: revoke all sessions, tokens, pending approvals, and remove membership' })
+  @ApiOperation({
+    summary:
+      'Offboard a member: revoke all sessions, tokens, pending approvals, and remove membership',
+  })
   async offboardMember(
     @Request() req: any,
     @Param('id') id: string,

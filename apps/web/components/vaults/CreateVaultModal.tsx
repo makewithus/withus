@@ -10,6 +10,7 @@ import { useRouter } from 'next/navigation';
 import { Eye, EyeOff, Key, FileText } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { billingApi, WITHUS_VAULT_PLATFORMS, PLATFORM_LABELS } from '../../lib/api/billing';
+import { useAuth } from '../../lib/auth/AuthContext';
 
 interface CreateVaultModalProps {
   orgId: string;
@@ -23,6 +24,8 @@ type SecretMode = 'credential' | 'raw';
 export function CreateVaultModal({ orgId, isOpen, onClose }: CreateVaultModalProps) {
   const router = useRouter();
   const { toast } = useToast();
+  const { organization } = useAuth();
+  const role = (organization as any)?.role as string | undefined;
 
   // ── Compliance / entitlement data ─────────────────────────────────────────
   // This query is already cached by ComplianceGate — zero extra network cost.
@@ -189,7 +192,9 @@ export function CreateVaultModal({ orgId, isOpen, onClose }: CreateVaultModalPro
             </label>
             {isFree && availablePlatforms.length === 0 ? (
               <p className="text-xs text-amber-600 dark:text-amber-400">
-                No platforms selected yet. Please complete platform selection first.
+                {role === 'MEMBER'
+                  ? 'Your workspace Admin needs to select the 2 Free-plan platforms first.'
+                  : 'No platforms selected yet. Please complete platform selection first.'}
               </p>
             ) : (
               <select

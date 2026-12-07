@@ -33,12 +33,17 @@ export class ApprovalsController {
   @Get('pending')
   @ApiOperation({ summary: 'Get all pending approvals for the organization' })
   @RequirePermissions(Permission.APPROVAL_READ)
-  async getPendingApprovals(@Param('orgId') orgId: string) {
-    return this.approvalsService.getPendingApprovals(orgId);
+  async getPendingApprovals(
+    @Param('orgId') orgId: string,
+    @Request() req: RequestWithUser,
+  ) {
+    return this.approvalsService.getPendingApprovals(orgId, req.user.id);
   }
 
   @Get('requests')
-  @ApiOperation({ summary: 'Get approval requests created by the current user' })
+  @ApiOperation({
+    summary: 'Get approval requests created by the current user',
+  })
   @RequirePermissions(Permission.APPROVAL_READ)
   async getMyRequests(
     @Param('orgId') orgId: string,
@@ -49,7 +54,7 @@ export class ApprovalsController {
 
   @Post(':id/resolve')
   @ApiOperation({ summary: 'Approve or reject a pending request' })
-  @RequirePermissions(Permission.APPROVAL_APPROVE)
+  @RequirePermissions(Permission.APPROVAL_READ)
   async resolveApproval(
     @Param('orgId') orgId: string,
     @Param('id') approvalId: string,

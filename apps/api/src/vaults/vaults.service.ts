@@ -1,4 +1,9 @@
-import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  ForbiddenException,
+  Optional,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateVaultDto, UpdateVaultDto } from '@repo/types';
 import { EventEmitter2 } from '@nestjs/event-emitter';
@@ -41,6 +46,7 @@ export class VaultsService {
         name: dto.name,
         description: dto.description,
         platformId: dto.platformId ?? null,
+        createdBy: userId,
       },
     });
 
@@ -49,7 +55,133 @@ export class VaultsService {
       new VaultCreatedEvent(orgId, vault.id, userId),
     );
 
-    return vault;
+    const enriched = await this.enrichVaults(orgId, [vault]);
+    return enriched[0] ?? vault;
+  }
+
+  /**
+   * Attaches vault owner metadata (`createdBy`, `ownerRole`, `ownerName`, `ownerEmail`).
+   * Legacy vaults with `createdBy === null` fall back to the organization's OWNER.
+   */
+  private async enrichVaults<T extends { createdBy: string | null }>(
+    orgId: string,
+    vaults: T[],
+  ) {
+    if (
+      vaults.length === 0 ||
+      typeof this.prisma.organizationMember?.findMany !== 'function'
+    ) {
+      return vaults;
+    }
+
+    const members = await this.prisma.organizationMember.findMany({
+      where: { organizationId: orgId },
+      include: {
+        user: { select: { id: true, fullName: true, email: true } },
+      },
+      orderBy: { joinedAt: 'asc' },
+    });
+
+    const ownerMember =
+      members.find((m) => m.role === 'OWNER' && m.removedAt === null) ??
+      members.find((m) => m.role === 'OWNER') ??
+      null;
+    const memberByUserId = new Map(members.map((m) => [m.userId, m]));
+
+    return vaults.map((vault) => {
+      const effectiveCreatedBy = vault.createdBy ?? ownerMember?.userId ?? null;
+      const member = effectiveCreatedBy
+        ? (memberByUserId.get(effectiveCreatedBy) ?? null)
+        : null;
+      const fallbackRole = vault.createdBy === null ? 'OWNER' : null;
+      return {
+        ...vault,
+        createdBy: effectiveCreatedBy,
+        ownerRole: member?.role ?? fallbackRole,
+        ownerName: member?.user?.fullName ?? null,
+        ownerEmail: member?.user?.email ?? null,
+      };
+    });
+  }
+
+  /**
+   * Enforces vault ownership rules inside an organization:
+   *  - Creator (`vault.createdBy === userId`) can always update, delete, write secrets, and reveal secrets.
+   *  - Vaults created by a MEMBER are isolated from other users — including OWNER and ADMIN — except
+   *    an OWNER may delete an orphaned vault after its MEMBER creator has left the organization.
+   *  - Vaults created by OWNER/ADMIN (or legacy `createdBy === null`) keep existing OWNER/ADMIN shared access.
+   */
+  async assertCanManageVault(
+    orgId: string,
+    vaultId: string,
+    userId: string,
+    action: 'update' | 'delete' | 'secret_write' | 'secret_reveal',
+  ): Promise<void> {
+    const vault = await this.prisma.vault.findFirst({
+      where: { id: vaultId, organizationId: orgId, deletedAt: null },
+      select: { id: true, createdBy: true },
+    });
+    if (!vault) {
+      throw new NotFoundException('Vault not found');
+    }
+
+    const caller = await this.prisma.organizationMember.findUnique({
+      where: { organizationId_userId: { organizationId: orgId, userId } },
+      select: { role: true, removedAt: true },
+    });
+    if (!caller || caller.removedAt !== null) {
+      throw new ForbiddenException(
+        'You are not an active member of this organization.',
+      );
+    }
+
+    if (vault.createdBy === userId) {
+      return;
+    }
+
+    const creator = vault.createdBy
+      ? await this.prisma.organizationMember.findUnique({
+          where: {
+            organizationId_userId: {
+              organizationId: orgId,
+              userId: vault.createdBy,
+            },
+          },
+          select: { role: true, removedAt: true },
+        })
+      : null;
+
+    const isMemberOwnedVault =
+      vault.createdBy !== null && creator?.role === 'MEMBER';
+
+    if (isMemberOwnedVault) {
+      if (
+        action === 'delete' &&
+        caller.role === 'OWNER' &&
+        (!creator || creator.removedAt !== null)
+      ) {
+        return;
+      }
+      throw new ForbiddenException(
+        'Only the vault owner can modify or directly reveal this vault. Request a delegated session instead.',
+      );
+    }
+
+    if (caller.role === 'OWNER') {
+      return;
+    }
+    if (caller.role === 'ADMIN') {
+      if (action === 'delete') {
+        throw new ForbiddenException(
+          'Only the vault creator or workspace Owner can delete this vault.',
+        );
+      }
+      return;
+    }
+
+    throw new ForbiddenException(
+      'Only the vault owner can modify or directly reveal this vault. Request a delegated session instead.',
+    );
   }
 
   async getVaults(orgId: string, page = 1, limit = 20) {
@@ -66,7 +198,8 @@ export class VaultsService {
       this.prisma.vault.count({ where }),
     ]);
 
-    return { items, total, page, limit };
+    const enrichedItems = await this.enrichVaults(orgId, items);
+    return { items: enrichedItems, total, page, limit };
   }
 
   async getVaultById(orgId: string, vaultId: string) {
@@ -82,7 +215,8 @@ export class VaultsService {
       throw new NotFoundException('Vault not found');
     }
 
-    return vault;
+    const enriched = await this.enrichVaults(orgId, [vault]);
+    return enriched[0] ?? vault;
   }
 
   async updateVault(
@@ -91,14 +225,14 @@ export class VaultsService {
     userId: string,
     dto: UpdateVaultDto,
   ) {
-    // Ensure vault exists
-    await this.getVaultById(orgId, vaultId);
+    await this.assertCanManageVault(orgId, vaultId, userId, 'update');
 
     const updatedVault = await this.prisma.vault.update({
       where: { id: vaultId },
       data: {
         name: dto.name,
         description: dto.description,
+        updatedBy: userId,
       },
     });
 
@@ -107,19 +241,19 @@ export class VaultsService {
       new VaultUpdatedEvent(orgId, vaultId, userId),
     );
 
-    return updatedVault;
+    const enriched = await this.enrichVaults(orgId, [updatedVault]);
+    return enriched[0] ?? updatedVault;
   }
 
   async deleteVault(orgId: string, vaultId: string, userId: string) {
-    // Ensure vault exists
-    await this.getVaultById(orgId, vaultId);
+    await this.assertCanManageVault(orgId, vaultId, userId, 'delete');
 
     await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       const now = new Date();
       // Soft delete the vault
       await tx.vault.update({
         where: { id: vaultId },
-        data: { deletedAt: now },
+        data: { deletedAt: now, deletedBy: userId },
       });
 
       // Soft delete all active secrets in the vault

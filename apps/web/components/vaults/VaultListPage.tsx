@@ -1,33 +1,88 @@
 'use client';
 
-import React, { useState } from 'react';
-import { useVaults, useDeleteVault } from '../../hooks/useVaults';
+import React, { useMemo, useState } from 'react';
+import { useVaults } from '../../hooks/useVaults';
 import { VaultList } from './VaultList';
 import { Loading } from '../common/Loading';
 import { ErrorState } from '../common/ErrorState';
 import { EmptyState } from '../common/EmptyState';
+import { Modal } from '../common/Modal';
 import { CreateVaultModal } from './CreateVaultModal';
 import { Shield, Plus, ChevronLeft, ChevronRight, Lock } from 'lucide-react';
 import { useAuth } from '../../lib/auth/AuthContext';
-import { useToast } from '../common/Toast';
 import { hasPermission } from '../../lib/auth/permissions';
+import { useComplianceStatus } from '../../hooks/useBilling';
+import { billingApi } from '../../lib/api/billing';
 
 const PAGE_SIZE = 20;
+type VaultFilter = 'ALL' | 'MINE' | 'OWNER' | 'ADMIN' | 'MEMBER';
 
 export function VaultListPage() {
-  const { organization } = useAuth();
+  const { organization, user } = useAuth();
   const orgId = organization?.id || '';
   const role = (organization as any)?.role as string | undefined;
   const canCreateVault = hasPermission(role, 'VAULT_CREATE');
   const [page, setPage] = useState(1);
-  const { data, isLoading, isError, refetch } = useVaults(orgId, page, PAGE_SIZE);
+  const [ownerFilter, setOwnerFilter] = useState<VaultFilter>('ALL');
+  const activeLimit = ownerFilter === 'ALL' ? PAGE_SIZE : 100;
+  const activePage = ownerFilter === 'ALL' ? page : 1;
+  const { data, isLoading, isError, refetch } = useVaults(orgId, activePage, activeLimit);
+  const { status: compliance } = useComplianceStatus(orgId);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
-  const { toast } = useToast();
-  const { mutate: deleteVault } = useDeleteVault(orgId);
+  const [isAdminPromptOpen, setIsAdminPromptOpen] = useState(false);
 
-  const vaults = data?.items ?? [];
+  const vaults = useMemo(() => data?.items ?? [], [data?.items]);
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+  const filteredVaults = useMemo(() => {
+    if (ownerFilter === 'ALL') return vaults;
+    if (ownerFilter === 'MINE') {
+      return vaults.filter((v) => v.createdBy && user?.id && v.createdBy === user.id);
+    }
+    return vaults.filter((v) => (v.ownerRole || 'OWNER') === ownerFilter);
+  }, [vaults, ownerFilter, user?.id]);
+
+  const handleOpenCreateVault = async () => {
+    if (role === 'MEMBER' && orgId) {
+      const currentCompliance =
+        compliance ?? (await billingApi.getComplianceStatus(orgId).catch(() => null));
+      if (
+        currentCompliance?.plan === 'FREE' &&
+        currentCompliance?.complianceState === 'PLATFORM_SELECTION_REQUIRED'
+      ) {
+        setIsAdminPromptOpen(true);
+        return;
+      }
+    }
+    setIsCreateOpen(true);
+  };
+
+  const adminPromptModal = (
+    <Modal
+      isOpen={isAdminPromptOpen}
+      onClose={() => setIsAdminPromptOpen(false)}
+      title="Platform Selection Required"
+    >
+      <div className="space-y-4">
+        <div className="flex items-start gap-3 p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/40">
+          <Lock className="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
+          <p className="text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+            Your workspace is on the <strong className="font-semibold">Free plan</strong> and only your workspace Admin can select or update the 2 allowed platforms. Please contact your Admin to complete platform selection before creating a vault.
+          </p>
+        </div>
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => setIsAdminPromptOpen(false)}
+            className="px-4 py-2 text-xs font-semibold bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 rounded-lg transition-colors"
+          >
+            Got it
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
 
   if (!organization) return <Loading message="Loading your workspace..." />;
   if (isLoading) return <Loading message="Loading your vaults..." />;
@@ -51,13 +106,14 @@ export function VaultListPage() {
               description="Create your first secure vault to start storing encrypted secrets with scoped delegated access."
               icon={<Shield className="w-6 h-6 text-sky-500" />}
               actionLabel={canCreateVault ? 'Create Vault' : undefined}
-              onAction={canCreateVault ? () => setIsCreateOpen(true) : undefined}
+              onAction={canCreateVault ? handleOpenCreateVault : undefined}
             />
           </div>
         </div>
         {canCreateVault && (
           <CreateVaultModal orgId={orgId} isOpen={isCreateOpen} onClose={() => setIsCreateOpen(false)} />
         )}
+        {adminPromptModal}
       </>
     );
   }
@@ -79,22 +135,54 @@ export function VaultListPage() {
             </p>
           </div>
 
-          {canCreateVault && (
-            <button
-              onClick={() => setIsCreateOpen(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-medium shadow-sm transition-colors flex-shrink-0"
+          <div className="flex items-center gap-2.5 flex-shrink-0">
+            <select
+              aria-label="Filter vaults by owner"
+              value={ownerFilter}
+              onChange={(e) => {
+                setOwnerFilter(e.target.value as VaultFilter);
+                setPage(1);
+              }}
+              className="px-3 py-2 rounded-lg border border-[#D2D2D7] dark:border-[#38383A] bg-white dark:bg-[#1C1C1E] text-xs font-medium text-[#1D1D1F] dark:text-[#F5F5F7] outline-none focus:ring-2 focus:ring-[#0071E3]/25 transition-colors shadow-sm cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span>New Vault</span>
-            </button>
-          )}
+              <option value="ALL">All Vaults</option>
+              <option value="MINE">My Vaults</option>
+              <option value="OWNER">Owner Vaults</option>
+              <option value="ADMIN">Admin Vaults</option>
+              <option value="MEMBER">Member Vaults</option>
+            </select>
+
+            {canCreateVault && (
+              <button
+                onClick={handleOpenCreateVault}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-medium shadow-sm transition-colors flex-shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>New Vault</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Vault Grid */}
-        <VaultList vaults={vaults} />
+        {filteredVaults.length === 0 ? (
+          <div className="max-w-md mx-auto pt-6">
+            <div className="rounded-[24px] p-8 bg-white/80 dark:bg-white/[0.06] border border-zinc-200/80 dark:border-white/15 shadow-sm text-center">
+              <EmptyState
+                title="No Matching Vaults"
+                description="No vaults match the selected filter in this workspace."
+                icon={<Shield className="w-6 h-6 text-sky-500" />}
+                actionLabel="Show All Vaults"
+                onAction={() => setOwnerFilter('ALL')}
+              />
+            </div>
+          </div>
+        ) : (
+          <VaultList vaults={filteredVaults} />
+        )}
 
         {/* Pagination */}
-        {totalPages > 1 && (
+        {ownerFilter === 'ALL' && totalPages > 1 && (
           <div className="flex items-center justify-end gap-3 pt-4 border-t border-zinc-200/80 dark:border-white/10">
             <button
               onClick={() => setPage(p => Math.max(1, p - 1))}
@@ -122,6 +210,7 @@ export function VaultListPage() {
       {canCreateVault && (
         <CreateVaultModal orgId={orgId} isOpen={isCreateOpen} onClose={() => setIsCreateOpen(false)} />
       )}
+      {adminPromptModal}
     </>
   );
 }

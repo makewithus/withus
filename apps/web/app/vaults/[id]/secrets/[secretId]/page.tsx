@@ -11,16 +11,17 @@ import { ErrorState } from '../../../../../components/common/ErrorState';
 import { RevealFlow } from '../../../../../components/secrets/RevealFlow';
 import { FileKey2, Clock, CheckCircle, Shield, Play } from 'lucide-react';
 import { useAuth } from '../../../../../lib/auth/AuthContext';
-import { hasPermission } from '../../../../../lib/auth/permissions';
+import { canManageVault } from '../../../../../lib/auth/permissions';
 import { formatDateTime } from '../../../../../lib/formatters';
 
 export default function SecretDetailsPage({ params }: { params: Promise<{ id: string; secretId: string }> }) {
   const { id, secretId } = use(params);
-  const { organization } = useAuth();
+  const { organization, user } = useAuth();
   const orgId = organization?.id || '';
   const { data: vault, isLoading: vaultLoading } = useVault(orgId, id);
   const { data: secret, isLoading: secretLoading, isError, refetch } = useSecret(orgId, id, secretId);
-  
+  const canManageThisVault = canManageVault(vault, user?.id, organization?.role);
+
   const { data: incomingSessions = [] } = useIncomingSessions(orgId);
   // Only a session with permission='REVEAL' authorizes password reveal in the web portal.
   // An EXTENSION session (browser autofill only) must NOT unlock the Reveal UI.
@@ -47,9 +48,9 @@ export default function SecretDetailsPage({ params }: { params: Promise<{ id: st
       {(vaultLoading || secretLoading) ? (
         <Loading message="Loading secret details..." />
       ) : isError || !secret ? (
-        <ErrorState 
-          title="Failed to load secret" 
-          message="We encountered an error while communicating with the Vault service." 
+        <ErrorState
+          title="Failed to load secret"
+          message="We encountered an error while communicating with the Vault service."
           onRetry={() => refetch()}
         />
       ) : (
@@ -84,7 +85,7 @@ export default function SecretDetailsPage({ params }: { params: Promise<{ id: st
                 {secret.status}
               </span>
             </div>
-            
+
             <div className="p-6">
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-6 mb-8">
                 <div>
@@ -113,16 +114,16 @@ export default function SecretDetailsPage({ params }: { params: Promise<{ id: st
 
               <div className="border-t border-zinc-200/60 dark:border-white/10 pt-6">
                 <h4 className="text-xs font-semibold text-zinc-900 dark:text-white uppercase tracking-wider mb-4">Payload & Reveal Control</h4>
-                {/* Gate: show Reveal UI only if user has SECRET_REVEAL permission (OWNER/ADMIN)
+                {/* Gate: show Reveal UI only if user owns/manages this vault
                     OR has an active session with permission='REVEAL'.
                     An EXTENSION session does NOT satisfy the second condition. */}
-                {!hasPermission(organization?.role, 'SECRET_REVEAL') && !activeSessionForSecret ? (
+                {!canManageThisVault && !activeSessionForSecret ? (
                   <div className="rounded-[22px] border border-zinc-200/80 dark:border-white/10 bg-zinc-50/50 dark:bg-white/[0.02] p-8 text-center">
                     <p className="text-xs text-zinc-600 dark:text-zinc-400 mb-4 leading-relaxed max-w-md mx-auto">
-                      Direct reveal is restricted for your role. You can request temporary access through delegated sessions from a workspace administrator.
+                      Direct reveal is restricted to the vault owner. You can request temporary access through delegated sessions from the vault owner.
                     </p>
-                    <Link 
-                      href="/sessions" 
+                    <Link
+                      href="/sessions"
                       className="inline-flex items-center px-4 py-2 rounded-full text-xs font-medium bg-zinc-900 text-white dark:bg-white dark:text-zinc-900 hover:opacity-90 transition-all shadow-sm"
                     >
                       Request Delegated Access
@@ -148,7 +149,7 @@ export default function SecretDetailsPage({ params }: { params: Promise<{ id: st
                         </button>
                       </div>
                     )}
-                    
+
                     {deliveryMethod === 'NATIVE' && (
                       <div className="rounded-[22px] border border-zinc-200/80 dark:border-white/10 bg-zinc-50/50 dark:bg-white/[0.02] p-8 flex flex-col items-center justify-center text-center">
                         <Shield className="w-8 h-8 text-zinc-400 mb-2" />

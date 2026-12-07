@@ -14,21 +14,19 @@ import { EditVaultModal } from './EditVaultModal';
 import { KeyRound, FileQuestion, Plus, Pencil, Trash2 } from 'lucide-react';
 import { useAuth } from '../../lib/auth/AuthContext';
 import { useToast } from '../common/Toast';
-import { hasPermission } from '../../lib/auth/permissions';
+import {
+  canManageVault,
+  canDeleteVaultRecord,
+  getVaultRoleLabel,
+} from '../../lib/auth/permissions';
+import { RequestAccessModal } from '../sessions/RequestAccessModal';
 import { EditSecretModal } from '../secrets/EditSecretModal';
 import { SecretResponse } from '@repo/types';
 
 export function VaultDetailsPage({ vaultId }: { vaultId: string }) {
-  const { organization } = useAuth();
+  const { organization, user } = useAuth();
   const orgId = organization?.id || '';
   const role = (organization as any)?.role as string | undefined;
-
-  // Granular permission gates — mirrors backend PermissionEvaluator exactly
-  const canUpdateVault  = hasPermission(role, 'VAULT_UPDATE');
-  const canDeleteVault  = hasPermission(role, 'VAULT_DELETE');  // OWNER only
-  const canCreateSecret = hasPermission(role, 'SECRET_CREATE');
-  const canUpdateSecret = hasPermission(role, 'SECRET_UPDATE');
-  const canDeleteSecret = hasPermission(role, 'SECRET_DELETE');
 
   const router = useRouter();
   const { toast } = useToast();
@@ -36,9 +34,19 @@ export function VaultDetailsPage({ vaultId }: { vaultId: string }) {
   const { data: vault, isLoading: vaultLoading, isError: vaultError, refetch: refetchVault } = useVault(orgId, vaultId);
   const { data: secrets, isLoading: secretsLoading, isError: secretsError, refetch: refetchSecrets } = useSecrets(orgId, vaultId);
 
+  // Vault-ownership gates — mirrors backend VaultsService.assertCanManageVault.
+  const canManageThisVault = canManageVault(vault, user?.id, role);
+  const canDeleteThisVault = canDeleteVaultRecord(vault, user?.id, role);
+  const canUpdateVault  = canManageThisVault;
+  const canDeleteVault  = canDeleteThisVault;
+  const canCreateSecret = canManageThisVault;
+  const canUpdateSecret = canManageThisVault;
+  const canDeleteSecret = canManageThisVault;
+
   const [isCreateSecretOpen, setIsCreateSecretOpen] = useState(false);
   const [isEditVaultOpen, setIsEditVaultOpen] = useState(false);
   const [isDeleteVaultOpen, setIsDeleteVaultOpen] = useState(false);
+  const [isRequestAccessOpen, setIsRequestAccessOpen] = useState(false);
   const [deleteSecretId, setDeleteSecretId] = useState<string | null>(null);
   const [editSecret, setEditSecret] = useState<SecretResponse | null>(null);
 
@@ -100,9 +108,16 @@ export function VaultDetailsPage({ vaultId }: { vaultId: string }) {
                 <KeyRound className="w-4 h-4" />
               </div>
               <div>
-                <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#1D1D1F] dark:text-[#F5F5F7]">
-                  {vault.name}
-                </h1>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#1D1D1F] dark:text-[#F5F5F7]">
+                    {vault.name}
+                  </h1>
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-zinc-100 dark:bg-white/10 text-zinc-700 dark:text-zinc-300 border border-zinc-200/80 dark:border-white/15">
+                    {vault.createdBy && user?.id && vault.createdBy === user.id
+                      ? `Your Vault (${getVaultRoleLabel(vault.ownerRole)})`
+                      : `Owner: ${getVaultRoleLabel(vault.ownerRole)}`}
+                  </span>
+                </div>
                 <p className="text-xs sm:text-sm text-[#86868B] dark:text-[#8E8E93] mt-0.5">{vault.description || 'Secure credential storage vault.'}</p>
               </div>
             </div>
@@ -133,6 +148,15 @@ export function VaultDetailsPage({ vaultId }: { vaultId: string }) {
               >
                 <Plus className="w-3.5 h-3.5" />
                 Add Secret
+              </button>
+            )}
+            {!canManageThisVault && (
+              <button
+                onClick={() => setIsRequestAccessOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium bg-[#0071E3] hover:bg-[#0077ED] text-white transition-colors shadow-sm"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                Request Access
               </button>
             )}
           </div>
@@ -254,6 +278,12 @@ export function VaultDetailsPage({ vaultId }: { vaultId: string }) {
         confirmLabel="Delete Secret"
         danger
         isPending={isDeletingSecret}
+      />
+      <RequestAccessModal
+        orgId={orgId}
+        isOpen={isRequestAccessOpen}
+        onClose={() => setIsRequestAccessOpen(false)}
+        initialVaultId={vault.id}
       />
     </>
   );

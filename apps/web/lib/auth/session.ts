@@ -24,6 +24,8 @@ export interface OrganizationSession {
   settings?: any;
 }
 
+const PREFERRED_ORG_PREFIX = 'withus_preferred_org:';
+
 export class AuthSession {
   static getCurrentUser(): UserSession | null {
     if (typeof window === 'undefined') return null;
@@ -35,6 +37,24 @@ export class AuthSession {
     if (typeof window === 'undefined') return null;
     const orgStr = localStorage.getItem(STORAGE_KEYS.ORG);
     return orgStr ? JSON.parse(orgStr) : null;
+  }
+
+  static getPreferredOrganizationId(userId?: string | null): string | null {
+    if (typeof window === 'undefined' || !userId) return null;
+    try {
+      return localStorage.getItem(`${PREFERRED_ORG_PREFIX}${userId}`);
+    } catch {
+      return null;
+    }
+  }
+
+  static setPreferredOrganizationId(userId: string, organizationId: string) {
+    if (typeof window === 'undefined' || !userId || !organizationId) return;
+    try {
+      localStorage.setItem(`${PREFERRED_ORG_PREFIX}${userId}`, organizationId);
+    } catch {
+      // Ignore storage quota / privacy mode errors
+    }
   }
 
   /**
@@ -61,4 +81,32 @@ export class AuthSession {
   static clear() {
     clearAuthStorage();
   }
+}
+
+export async function applySessionWithPreferredOrg(
+  user: UserSession,
+  defaultOrg: OrganizationSession | null,
+  fetchMemberships: () => Promise<OrganizationSession[]>,
+  skipPreference = false,
+): Promise<OrganizationSession | null> {
+  if (!skipPreference && user?.id) {
+    const preferredId = AuthSession.getPreferredOrganizationId(user.id);
+    if (preferredId && preferredId !== defaultOrg?.id) {
+      try {
+        const memberships = await fetchMemberships();
+        const matched = memberships.find((m) => m.id === preferredId);
+        if (matched) {
+          AuthSession.setSession(user, matched);
+          return matched;
+        }
+      } catch {
+        // Non-fatal — fall back to backend default organization
+      }
+    }
+  }
+  AuthSession.setSession(user, defaultOrg);
+  if (user?.id && defaultOrg?.id) {
+    AuthSession.setPreferredOrganizationId(user.id, defaultOrg.id);
+  }
+  return defaultOrg;
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useCreateSession } from '../../hooks/useSessions';
 import { useOrgMembers } from '../../hooks/useOrganization';
 import { useVaults, useSecretsByVault } from '../../hooks/useVaults';
@@ -12,12 +12,14 @@ import { CustomSelect } from '../common/Select';
 import { useToast } from '../common/Toast';
 import { X, Lock, Users, Calendar, AlertCircle, Loader2, GitBranch, Key, ChevronDown, Triangle, Globe } from 'lucide-react';
 import { useAuth } from '../../lib/auth/AuthContext';
+import { canManageVault, getVaultRoleLabel } from '../../lib/auth/permissions';
 import clsx from 'clsx';
 
 interface RequestAccessModalProps {
   orgId: string;
   isOpen: boolean;
   onClose: () => void;
+  initialVaultId?: string;
 }
 
 const selectClass =
@@ -41,25 +43,37 @@ export function RequestAccessModal({
   orgId,
   isOpen,
   onClose,
+  initialVaultId,
 }: RequestAccessModalProps) {
-  const { user } = useAuth();
+  const { user, organization } = useAuth();
+  const orgRole = (organization as any)?.role as string | undefined;
   const { mutate: createSession, isPending } = useCreateSession(orgId);
   const { toast } = useToast();
 
   const { data: members = [] } = useOrgMembers(orgId);
-  const { data: vaultsData } = useVaults(orgId);
-  const vaults = vaultsData?.items || [];
+  const { data: vaultsData } = useVaults(orgId, 1, 100);
+  const allVaults = vaultsData?.items || [];
+  const otherVaults = allVaults.filter((v) => !canManageVault(v, user?.id, orgRole));
+  const vaults = otherVaults.length > 0 ? otherVaults : allVaults;
 
   const granteeId = user?.id || '';
 
-  const [selectedAccessType, setSelectedAccessType] = useState<'GITHUB' | 'VERCEL' | 'GODADDY' | 'VAULT' | ''>('');
+  const [selectedAccessType, setSelectedAccessType] = useState<'GITHUB' | 'VERCEL' | 'GODADDY' | 'VAULT'>('VAULT');
+
+  useEffect(() => {
+    if (isOpen && initialVaultId) {
+      setSelectedAccessType('VAULT');
+      setSelectedVaultId(initialVaultId);
+      setSelectedSecretId('');
+    }
+  }, [isOpen, initialVaultId]);
   
   // Derived state to keep logic intact
   const accessMode = selectedAccessType === 'VAULT' ? 'VAULT' : 'NATIVE';
   const selectedProvider = selectedAccessType === 'VAULT' ? '' : (selectedAccessType as IntegrationProvider | '');
 
   // Vault State
-  const [selectedVaultId, setSelectedVaultId] = useState('');
+  const [selectedVaultId, setSelectedVaultId] = useState(initialVaultId || '');
   const [selectedSecretId, setSelectedSecretId] = useState('');
   // Request permission type: EXTENSION = autofill only, REVEAL = web portal password reveal
   const [vaultPermission, setVaultPermission] = useState<'REVEAL' | 'EXTENSION'>('EXTENSION');
@@ -80,15 +94,16 @@ export function RequestAccessModal({
 
   // Fetch Integrations
   const { data: connections = [] } = useIntegrations(orgId);
+  const activeConnections = connections.filter((c) => c.status === 'ACTIVE');
   const { data: providerResources = [], isLoading: isLoadingResources } = useIntegrationResources(orgId, selectedProvider || null);
 
   // Filter repositories if GitHub
   const repositories = providerResources.filter(r => r.type === 'REPOSITORY');
 
   const handleClose = () => {
-    setSelectedAccessType('');
+    setSelectedAccessType('VAULT');
     setSelectedIntegrationResource('');
-    setSelectedVaultId('');
+    setSelectedVaultId(initialVaultId || '');
     setSelectedSecretId('');
     setVaultPermission('EXTENSION');
     setExpiresInHours(1);
@@ -180,14 +195,14 @@ export function RequestAccessModal({
         <div>
           <label className={labelClass}>What do you want to access? <span className="text-red-500">*</span></label>
           <div className="grid grid-cols-2 gap-3 mt-1.5">
-            {connections.some(c => c.provider === 'GITHUB') && (
+            {activeConnections.some(c => c.provider === 'GITHUB') && (
               <label className={`flex items-center gap-2 p-3 border rounded-lg cursor-pointer transition-all ${selectedAccessType === 'GITHUB' ? 'border-slate-900 bg-slate-50 dark:border-slate-300 dark:bg-zinc-900' : 'border-slate-200 hover:border-slate-300 dark:border-slate-800 dark:hover:border-slate-700 bg-white dark:bg-zinc-950'}`}>
                 <input type="radio" name="accessType" className="hidden" checked={selectedAccessType === 'GITHUB'} onChange={() => { setSelectedAccessType('GITHUB'); setSelectedIntegrationResource(''); }} />
                 <GitBranch className={`w-4 h-4 ${selectedAccessType === 'GITHUB' ? 'text-slate-900 dark:text-slate-100' : 'text-slate-500'}`} />
                 <span className={`text-sm font-medium ${selectedAccessType === 'GITHUB' ? 'text-slate-900 dark:text-slate-100' : 'text-slate-500'}`}>GitHub Repository</span>
               </label>
             )}
-            {connections.some(c => c.provider === 'VERCEL') && (
+            {activeConnections.some(c => c.provider === 'VERCEL') && (
               <label className={`flex items-center gap-2 p-3 border rounded-lg cursor-pointer transition-all ${selectedAccessType === 'VERCEL' ? 'border-slate-900 bg-slate-50 dark:border-slate-300 dark:bg-zinc-900' : 'border-slate-200 hover:border-slate-300 dark:border-slate-800 dark:hover:border-slate-700 bg-white dark:bg-zinc-950'}`}>
                 <input type="radio" name="accessType" className="hidden" checked={selectedAccessType === 'VERCEL'} onChange={() => { setSelectedAccessType('VERCEL'); setSelectedIntegrationResource(''); }} />
                 <Triangle className={`w-4 h-4 ${selectedAccessType === 'VERCEL' ? 'text-slate-900 dark:text-slate-100' : 'text-slate-500'}`} />
@@ -196,7 +211,7 @@ export function RequestAccessModal({
             )}
             {/* HIDDEN: GoDaddy is temporarily disabled per request */}
             {/* 
-            {connections.some(c => c.provider === 'GODADDY') && (
+            {activeConnections.some(c => c.provider === 'GODADDY') && (
               <label className={`flex items-center gap-2 p-3 border rounded-lg cursor-pointer transition-all ${selectedAccessType === 'GODADDY' ? 'border-slate-900 bg-slate-50 dark:border-slate-300 dark:bg-zinc-900' : 'border-slate-200 hover:border-slate-300 dark:border-slate-800 dark:hover:border-slate-700 bg-white dark:bg-zinc-950'}`}>
                 <input type="radio" name="accessType" className="hidden" checked={selectedAccessType === 'GODADDY'} onChange={() => { setSelectedAccessType('GODADDY'); setSelectedIntegrationResource(''); }} />
                 <Globe className={`w-4 h-4 ${selectedAccessType === 'GODADDY' ? 'text-slate-900 dark:text-slate-100' : 'text-slate-500'}`} />
@@ -214,7 +229,7 @@ export function RequestAccessModal({
               </label>
           </div>
           
-          {connections.length === 0 && (
+          {orgRole !== 'MEMBER' && activeConnections.length === 0 && (
             <div className="mt-3 p-3 bg-blue-50 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-900/50 rounded-lg text-center">
               <p className="text-xs text-blue-800 dark:text-blue-300">No integrations connected.</p>
               <a href="/settings/integrations" className="text-[11px] text-blue-700 dark:text-blue-400 font-bold hover:underline mt-0.5 inline-block" onClick={handleClose}>
@@ -272,7 +287,7 @@ export function RequestAccessModal({
                 onChange={handleVaultChange}
                 options={vaults.map((v) => ({
                   value: v.id,
-                  label: v.name,
+                  label: `${v.name} (${getVaultRoleLabel(v.ownerRole)})`,
                 }))}
                 placeholder="Select a vault…"
               />

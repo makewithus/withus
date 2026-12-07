@@ -21,11 +21,11 @@ export function DashboardSummary() {
   const { data: incomingSessions } = useIncomingSessions(orgId);
   const { data: outgoingSessions } = useOutgoingSessions(orgId);
 
-  // Same rule as the sidebar badge: admins see others' requests to review, members see their own pending ones.
+  // Same rule as the sidebar badge: admins see others' requests to review; members also see incoming requests for their own vaults.
   const canReview = hasPermission(organization?.role as string | undefined, 'AUDIT_READ');
-  const pendingCount = canReview
-    ? (pendingApprovals?.filter((r: any) => r.requesterId !== user?.id).length ?? 0)
-    : (myRequests?.filter((r: any) => r.status === 'PENDING').length ?? 0);
+  const reviewCount = pendingApprovals?.filter((r: any) => r.requesterId !== user?.id).length ?? 0;
+  const myPendingCount = myRequests?.filter((r: any) => r.status === 'PENDING').length ?? 0;
+  const pendingCount = canReview ? reviewCount : myPendingCount + reviewCount;
   // `total` is the full count; items is only the first page (limit 20).
   const vaultCount = vaults?.total ?? vaults?.items?.length ?? 0;
 

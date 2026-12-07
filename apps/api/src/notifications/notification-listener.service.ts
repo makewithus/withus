@@ -1,7 +1,10 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { ConfigService } from '@nestjs/config';
 import { MemberInvitedEvent } from '../organizations/organizations.events';
+import { ApprovalRequestedEvent } from '../approvals/events/approval-requested.event';
+import { resolveTargetVaultOwner } from '../approvals/approval-policy.service';
+import { PrismaService } from '../prisma/prisma.service';
 import { MailerService } from './mailer.service';
 
 /**
@@ -25,6 +28,7 @@ export class NotificationListenerService {
   constructor(
     private readonly mailer: MailerService,
     private readonly config: ConfigService,
+    @Optional() private readonly prisma?: PrismaService,
   ) {
     this.appUrl = this.config.get<string>('APP_URL') ?? 'http://localhost:3000';
   }
@@ -43,6 +47,175 @@ export class NotificationListenerService {
       html: this.buildInviteEmailHtml(inviteUrl, event.rawToken),
       text: `You have been invited to join a WITHUS organization. Accept your invitation here: ${inviteUrl}\n\nThis link expires in 3 days.`,
     });
+  }
+
+  @OnEvent('approval.requested', { async: true })
+  async handleApprovalRequested(event: ApprovalRequestedEvent) {
+    if (!this.prisma) return;
+
+    try {
+      const targetVault = await resolveTargetVaultOwner(
+        this.prisma,
+        event.organizationId,
+        event.requestPayload as any,
+      );
+
+      let recipientEmails: string[] = [];
+      if (
+        targetVault?.isMemberOwned &&
+        targetVault.createdBy &&
+        targetVault.createdBy !== event.requesterId
+      ) {
+        const ownerMember = await this.prisma.organizationMember.findUnique({
+          where: {
+            organizationId_userId: {
+              organizationId: event.organizationId,
+              userId: targetVault.createdBy,
+            },
+          },
+          select: { removedAt: true, user: { select: { email: true } } },
+        });
+        if (
+          ownerMember &&
+          ownerMember.removedAt === null &&
+          ownerMember.user?.email
+        ) {
+          recipientEmails = [ownerMember.user.email];
+        }
+      } else {
+        const reviewers = await this.prisma.organizationMember.findMany({
+          where: {
+            organizationId: event.organizationId,
+            removedAt: null,
+            role: { in: ['OWNER', 'ADMIN'] },
+            userId: { not: event.requesterId },
+          },
+          select: { user: { select: { email: true } } },
+        });
+        recipientEmails = [
+          ...new Set(
+            reviewers
+              .map((m) => m.user?.email)
+              .filter((e): e is string => Boolean(e)),
+          ),
+        ];
+      }
+
+      if (recipientEmails.length === 0) return;
+
+      const [org, requester, resourceLabel] = await Promise.all([
+        this.prisma.organization.findUnique({
+          where: { id: event.organizationId },
+          select: { name: true },
+        }),
+        this.prisma.user.findUnique({
+          where: { id: event.requesterId },
+          select: { fullName: true, email: true },
+        }),
+        this.resolveResourceLabel(event.requestPayload as any),
+      ]);
+
+      const requesterLabel =
+        requester?.fullName || requester?.email || 'A team member';
+      const orgName = org?.name || 'your WITHUS workspace';
+      const approvalsUrl = `${this.appUrl}/approvals`;
+
+      await Promise.all(
+        recipientEmails.map((to) =>
+          this.mailer.send({
+            to,
+            subject: `Access request from ${requesterLabel} (${orgName})`,
+            html: this.buildApprovalRequestEmailHtml(
+              requesterLabel,
+              orgName,
+              resourceLabel,
+              approvalsUrl,
+              event.approvalId,
+            ),
+            text: `${requesterLabel} requested delegated access to ${resourceLabel} in ${orgName}.\n\nReview pending requests: ${approvalsUrl}`,
+          }),
+        ),
+      );
+    } catch (err) {
+      this.logger.error(
+        `Failed to process approval.requested notification for ${event.approvalId}`,
+        err instanceof Error ? err.stack : String(err),
+      );
+    }
+  }
+
+  private async resolveResourceLabel(payload?: {
+    scope?: string;
+    resourceId?: string;
+    integrationProvider?: string;
+  }): Promise<string> {
+    if (!this.prisma || !payload) return 'a protected resource';
+    if (payload.scope === 'INTEGRATION') {
+      return payload.integrationProvider
+        ? `${payload.integrationProvider} integration`
+        : 'an integration';
+    }
+    if (payload.scope === 'VAULT' && payload.resourceId) {
+      const vault = await this.prisma.vault.findUnique({
+        where: { id: payload.resourceId },
+        select: { name: true },
+      });
+      return vault?.name ? `vault "${vault.name}"` : 'a vault';
+    }
+    if (payload.resourceId) {
+      const secret = await this.prisma.secret.findUnique({
+        where: { id: payload.resourceId },
+        select: { name: true, vault: { select: { name: true } } },
+      });
+      if (secret?.vault?.name) {
+        return `${secret.name} (in vault "${secret.vault.name}")`;
+      }
+      if (secret?.name) return secret.name;
+    }
+    return 'a vault secret';
+  }
+
+  private escapeHtml(str: string): string {
+    return str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  private buildApprovalRequestEmailHtml(
+    requester: string,
+    orgName: string,
+    resourceLabel: string,
+    approvalsUrl: string,
+    approvalId: string,
+  ): string {
+    const safeRequester = this.escapeHtml(requester);
+    const safeOrg = this.escapeHtml(orgName);
+    const safeResource = this.escapeHtml(resourceLabel);
+    return `
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8" /></head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background-color: #f8fafc; margin: 0; padding: 40px 16px;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="max-width: 480px; margin: 0 auto;">
+    <tr>
+      <td style="background-color: #ffffff; padding: 36px; border: 1px solid #e2e8f0; border-radius: 12px;">
+        <h2 style="font-size: 18px; font-weight: 700; color: #09090b; margin: 0 0 12px 0;">New Delegated Access Request</h2>
+        <p style="font-size: 14px; color: #475569; line-height: 1.6; margin: 0 0 20px 0;">
+          <strong>${safeRequester}</strong> requested temporary access to <strong>${safeResource}</strong> in <strong>${safeOrg}</strong>.
+        </p>
+        <div style="text-align: center; margin-bottom: 24px;">
+          <a href="${approvalsUrl}" target="_blank" style="display: inline-block; background-color: #09090b; color: #ffffff; font-size: 14px; font-weight: 600; text-decoration: none; padding: 11px 24px; border-radius: 6px;">
+            Review Request &rarr;
+          </a>
+        </div>
+        <p style="font-size: 11px; color: #94a3b8; margin: 0;">Ref: ${this.escapeHtml(approvalId.slice(0, 8))}</p>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
   }
 
   private buildInviteEmailHtml(inviteUrl: string, rawToken?: string): string {

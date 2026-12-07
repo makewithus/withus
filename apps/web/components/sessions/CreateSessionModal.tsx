@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useCreateSession } from '../../hooks/useSessions';
 import { useOrgMembers } from '../../hooks/useOrganization';
 import { useVaults, useSecretsByVault } from '../../hooks/useVaults';
@@ -11,6 +11,8 @@ import { SessionScope, SessionPermission } from '@repo/types';
 import { Modal } from '../common/Modal';
 import { CustomSelect } from '../common/Select';
 import { useToast } from '../common/Toast';
+import { useAuth } from '../../lib/auth/AuthContext';
+import { canManageVault } from '../../lib/auth/permissions';
 import { ShieldCheck, Lock, Loader2, GitBranch, Triangle, Globe, ChevronDown, ChevronRight } from 'lucide-react';
 import clsx from 'clsx';
 
@@ -240,17 +242,29 @@ export function CreateSessionModal({
 }: CreateSessionModalProps) {
   const { mutate: createSession, isPending } = useCreateSession(orgId);
   const { toast } = useToast();
+  const { user, organization } = useAuth();
+  const orgRole = (organization as any)?.role as string | undefined;
+  const isMember = orgRole === 'MEMBER';
 
   const { data: members = [] } = useOrgMembers(orgId);
-  const { data: vaultsData } = useVaults(orgId);
-  const vaults = vaultsData?.items || [];
+  const { data: vaultsData } = useVaults(orgId, 1, 100);
+  const allVaults = vaultsData?.items || [];
+  const vaults = allVaults.filter((v) => canManageVault(v, user?.id, orgRole));
 
   // Compliance status — used to lock non-entitled vault options for FREE orgs.
   // Does NOT change any entitlement logic; backend 403 remains the final guard.
   const { status: complianceStatus } = useComplianceStatus(orgId);
 
   const [granteeId, setGranteeId] = useState(preselectedGranteeId || '');
-  const [selectedAccessType, setSelectedAccessType] = useState<'GITHUB' | 'VERCEL' | 'GODADDY' | 'VAULT' | ''>('');
+  const [selectedAccessType, setSelectedAccessType] = useState<'GITHUB' | 'VERCEL' | 'GODADDY' | 'VAULT' | ''>(
+    isMember ? 'VAULT' : '',
+  );
+
+  useEffect(() => {
+    if (isOpen && isMember) {
+      setSelectedAccessType('VAULT');
+    }
+  }, [isOpen, isMember]);
   
   // Derived state to keep logic intact
   const accessMode = selectedAccessType === 'VAULT' ? 'VAULT' : 'NATIVE';
@@ -298,7 +312,7 @@ export function CreateSessionModal({
 
   const handleClose = () => {
     setGranteeId(preselectedGranteeId || '');
-    setSelectedAccessType('');
+    setSelectedAccessType(isMember ? 'VAULT' : '');
     setSelectedIntegrationResource('');
     setSelectedVaultId('');
     setSelectedSecretId('');
@@ -446,14 +460,14 @@ export function CreateSessionModal({
         <div>
           <label className={labelClass}>What do you want to access? <span className="text-red-500">*</span></label>
           <div className="grid grid-cols-2 gap-3 mt-1.5">
-            {connections.some(c => c.provider === 'GITHUB') && (
+            {!isMember && connections.some(c => c.provider === 'GITHUB') && (
               <label className={`flex items-center gap-2 p-3 border rounded-lg cursor-pointer transition-all ${selectedAccessType === 'GITHUB' ? 'border-slate-900 bg-slate-50 dark:border-slate-300 dark:bg-zinc-900' : 'border-slate-200 hover:border-slate-300 dark:border-slate-800 dark:hover:border-slate-700 bg-white dark:bg-zinc-950'}`}>
                 <input type="radio" name="accessType" className="hidden" checked={selectedAccessType === 'GITHUB'} onChange={() => { setSelectedAccessType('GITHUB'); setSelectedIntegrationResource(''); }} />
                 <GitBranch className={`w-4 h-4 ${selectedAccessType === 'GITHUB' ? 'text-slate-900 dark:text-slate-100' : 'text-slate-500'}`} />
                 <span className={`text-sm font-medium ${selectedAccessType === 'GITHUB' ? 'text-slate-900 dark:text-slate-100' : 'text-slate-500'}`}>GitHub Repository</span>
               </label>
             )}
-            {connections.some(c => c.provider === 'VERCEL') && (
+            {!isMember && connections.some(c => c.provider === 'VERCEL') && (
               <label className={`flex items-center gap-2 p-3 border rounded-lg cursor-pointer transition-all ${selectedAccessType === 'VERCEL' ? 'border-slate-900 bg-slate-50 dark:border-slate-300 dark:bg-zinc-900' : 'border-slate-200 hover:border-slate-300 dark:border-slate-800 dark:hover:border-slate-700 bg-white dark:bg-zinc-950'}`}>
                 <input type="radio" name="accessType" className="hidden" checked={selectedAccessType === 'VERCEL'} onChange={() => { setSelectedAccessType('VERCEL'); setSelectedIntegrationResource(''); }} />
                 <Triangle className={`w-4 h-4 ${selectedAccessType === 'VERCEL' ? 'text-slate-900 dark:text-slate-100' : 'text-slate-500'}`} />
@@ -480,7 +494,7 @@ export function CreateSessionModal({
               </label>
           </div>
           
-          {connections.length === 0 && (
+          {!isMember && connections.length === 0 && (
             <div className="mt-3 p-3 bg-blue-50 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-900/50 rounded-lg text-center">
               <p className="text-xs text-blue-800 dark:text-blue-300">No integrations connected.</p>
               <a href="/settings/integrations" className="text-[11px] text-blue-700 dark:text-blue-400 font-bold hover:underline mt-0.5 inline-block" onClick={handleClose}>

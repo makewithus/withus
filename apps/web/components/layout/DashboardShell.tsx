@@ -6,6 +6,8 @@ import { useRouter, usePathname } from 'next/navigation';
 import { AuthSession } from '../../lib/auth/session';
 import { useAuth } from '../../lib/auth/AuthContext';
 import { usePendingApprovals, useMyRequests } from '../../hooks/useApprovals';
+import { useMyOrganizations } from '../../hooks/useOrganization';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   Shield,
   LayoutDashboard,
@@ -25,6 +27,8 @@ import {
   Menu,
   HelpCircle,
   ArrowUpRight,
+  ChevronDown,
+  Check,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useTheme } from 'next-themes';
@@ -70,6 +74,9 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const [showDisplacedModal, setShowDisplacedModal] = useState(false);
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isMobileOpen, setIsMobileOpen] = useState(false);
+  const [isOrgMenuOpen, setIsOrgMenuOpen] = useState(false);
+  const orgMenuRef = React.useRef<HTMLDivElement | null>(null);
+  const queryClient = useQueryClient();
 
   // Close mobile sidebar on route change
   useEffect(() => {
@@ -184,17 +191,70 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   };
 
   const orgId = organization?.id || '';
+  const { data: memberships = [], isSuccess: membershipsLoaded } = useMyOrganizations(!!user?.id);
   const { data: pendingApprovals } = usePendingApprovals(orgId);
   const { data: myRequests } = useMyRequests(orgId);
 
+  const switchWorkspace = React.useCallback(
+    (targetOrg: (typeof memberships)[number]) => {
+      if (!user) return;
+      AuthSession.setSession(user, targetOrg);
+      AuthSession.setPreferredOrganizationId(user.id, targetOrg.id);
+      refreshContext();
+      queryClient.clear();
+      setIsOrgMenuOpen(false);
+      setIsMobileOpen(false);
+
+      // Avoid leaving the user on another org's detail route (404) or an admin-only route (403)
+      if (pathname.startsWith('/vaults/')) {
+        router.push('/vaults');
+      } else if (pathname.startsWith('/settings/members/')) {
+        router.push('/settings/members');
+      } else if (
+        (pathname.startsWith('/audit') && !hasPermission(targetOrg.role, 'AUDIT_READ')) ||
+        (pathname.startsWith('/activity') && !hasPermission(targetOrg.role, 'PRESENCE_READ')) ||
+        (pathname.startsWith('/pricing') && !hasPermission(targetOrg.role, 'ORGANIZATION_UPDATE'))
+      ) {
+        router.push('/dashboard');
+      }
+    },
+    [user, refreshContext, queryClient, pathname, router],
+  );
+
+  // Heal stale/removed organization in localStorage if user belongs to another active org.
+  useEffect(() => {
+    if (!user || !membershipsLoaded || memberships.length === 0) return;
+    const isCurrentValid = !!organization?.id && memberships.some((m) => m.id === organization.id);
+    if (!isCurrentValid) {
+      const fallbackOrg = memberships[0];
+      if (!fallbackOrg) return;
+      AuthSession.setSession(user, fallbackOrg);
+      AuthSession.setPreferredOrganizationId(user.id, fallbackOrg.id);
+      refreshContext();
+      queryClient.clear();
+    }
+  }, [user, membershipsLoaded, memberships, organization?.id, refreshContext, queryClient]);
+
+  useEffect(() => {
+    if (!isOrgMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (orgMenuRef.current && !orgMenuRef.current.contains(e.target as Node)) {
+        setIsOrgMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [isOrgMenuOpen]);
+
   const role = organization?.role as string | undefined;
   const canViewAdminPages = hasPermission(role, 'AUDIT_READ'); // OWNER + ADMIN
-  let approvalBadgeCount = 0;
-  if (canViewAdminPages) {
-    approvalBadgeCount = pendingApprovals?.filter((r: any) => r.requesterId !== user?.id)?.length || 0;
-  } else {
-    approvalBadgeCount = myRequests?.filter((r: any) => r.status === 'PENDING')?.length || 0;
-  }
+  const reviewRequestsCount =
+    pendingApprovals?.filter((r: any) => r.requesterId !== user?.id)?.length || 0;
+  const myPendingRequestsCount =
+    myRequests?.filter((r: any) => r.status === 'PENDING')?.length || 0;
+  const approvalBadgeCount = canViewAdminPages
+    ? reviewRequestsCount
+    : myPendingRequestsCount + reviewRequestsCount;
 
   const handleLogout = async () => {
     try {
@@ -342,23 +402,75 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           )}
         </div>
 
-        {/* Apple Style Workspace / User Identity Pill */}
+        {/* Apple Style Workspace / User Identity Pill + Switcher */}
         {(!isCollapsed || isMobileOpen) && (
-          <div className="px-3 pt-3 pb-1 flex-shrink-0">
-            <div className="px-3 py-2.5 rounded-xl bg-white dark:bg-[#2C2C2E] border border-[#E5E5EA] dark:border-[#38383A] shadow-[0_1px_2px_rgba(0,0,0,0.03)] flex items-center gap-2.5">
+          <div className="px-3 pt-3 pb-1 flex-shrink-0 relative" ref={orgMenuRef}>
+            <button
+              type="button"
+              onClick={() => memberships.length > 1 && setIsOrgMenuOpen((prev) => !prev)}
+              disabled={memberships.length <= 1}
+              className={clsx(
+                'w-full text-left px-3 py-2.5 rounded-xl bg-white dark:bg-[#2C2C2E] border border-[#E5E5EA] dark:border-[#38383A] shadow-[0_1px_2px_rgba(0,0,0,0.03)] flex items-center gap-2.5 transition-colors',
+                memberships.length > 1
+                  ? 'cursor-pointer hover:border-[#D2D2D7] dark:hover:border-[#48484A]'
+                  : 'cursor-default',
+              )}
+              title={memberships.length > 1 ? 'Switch workspace' : organization?.name || 'Workspace'}
+            >
               <div className="w-7 h-7 rounded-lg bg-[#0071E3]/10 text-[#0071E3] dark:bg-[#0071E3]/20 dark:text-[#3898FF] font-semibold text-xs flex items-center justify-center flex-shrink-0 border border-[#0071E3]/15">
-                {user?.fullName?.[0]?.toUpperCase() || user?.email?.[0]?.toUpperCase() || organization?.name?.[0]?.toUpperCase() || 'W'}
+                {organization?.name?.[0]?.toUpperCase() || user?.fullName?.[0]?.toUpperCase() || user?.email?.[0]?.toUpperCase() || 'W'}
               </div>
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] truncate leading-tight">
-                  {user?.email || organization?.name || 'Workspace'}
+                  {organization?.name || user?.email || 'Workspace'}
                 </p>
-                <p className="text-[10px] text-[#86868B] dark:text-[#8E8E93] font-medium flex items-center gap-1.5 mt-0.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#34C759]" />
+                <p className="text-[10px] text-[#86868B] dark:text-[#8E8E93] font-medium flex items-center gap-1.5 mt-0.5 truncate">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#34C759] flex-shrink-0" />
                   <span className="capitalize">{role?.toLowerCase() || 'Owner'}</span>
+                  {user?.email && <span className="truncate opacity-80">· {user.email}</span>}
                 </p>
               </div>
-            </div>
+              {memberships.length > 1 && (
+                <ChevronDown
+                  className={clsx(
+                    'w-3.5 h-3.5 text-[#86868B] flex-shrink-0 transition-transform',
+                    isOrgMenuOpen && 'rotate-180',
+                  )}
+                />
+              )}
+            </button>
+
+            {isOrgMenuOpen && memberships.length > 1 && (
+              <div className="absolute left-3 right-3 mt-1.5 z-50 rounded-xl bg-white dark:bg-[#2C2C2E] border border-[#E5E5EA] dark:border-[#38383A] shadow-lg py-1 max-h-60 overflow-y-auto">
+                <div className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#86868B] dark:text-[#8E8E93]">
+                  Switch Workspace
+                </div>
+                {memberships.map((m) => {
+                  const isCurrent = m.id === organization?.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => switchWorkspace(m)}
+                      className={clsx(
+                        'w-full text-left px-3 py-2 flex items-center justify-between gap-2 text-xs transition-colors',
+                        isCurrent
+                          ? 'bg-[#0071E3]/10 text-[#0071E3] font-semibold'
+                          : 'text-[#1D1D1F] dark:text-[#F5F5F7] hover:bg-[#F5F5F7] dark:hover:bg-white/[0.06]',
+                      )}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate">{m.name}</p>
+                        <p className="text-[10px] text-[#86868B] dark:text-[#8E8E93] capitalize font-normal">
+                          {m.role.toLowerCase()}
+                        </p>
+                      </div>
+                      {isCurrent && <Check className="w-3.5 h-3.5 flex-shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 

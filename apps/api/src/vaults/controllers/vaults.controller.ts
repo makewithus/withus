@@ -11,11 +11,7 @@ import {
   Request,
 } from '@nestjs/common';
 import { VaultsService } from '../vaults.service';
-import {
-  CreateVaultSchema,
-  UpdateVaultSchema,
-  Permission,
-} from '@repo/types';
+import { CreateVaultSchema, UpdateVaultSchema, Permission } from '@repo/types';
 import { CreateVaultDto, UpdateVaultDto } from '../dto/vaults.dto';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -71,7 +67,7 @@ export class VaultsController {
 
   @Patch(':vaultId')
   @ApiOperation({ summary: 'Update a vault' })
-  @RequirePermissions(Permission.VAULT_UPDATE)
+  @RequirePermissions(Permission.VAULT_READ)
   async updateVault(
     @Param('orgId') orgId: string,
     @Param('vaultId') vaultId: string,
@@ -83,7 +79,7 @@ export class VaultsController {
 
   @Delete(':vaultId')
   @ApiOperation({ summary: 'Delete a vault' })
-  @RequirePermissions(Permission.VAULT_DELETE)
+  @RequirePermissions(Permission.VAULT_READ)
   async deleteVault(
     @Param('orgId') orgId: string,
     @Param('vaultId') vaultId: string,

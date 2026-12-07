@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, use } from 'react';
+import React, { useEffect, useRef, use } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAcceptInvite, useInvitationDetails } from '../../../hooks/useOrganization';
 import { useToast } from '../../../components/common/Toast';
@@ -17,31 +17,44 @@ import {
   UserCheck
 } from 'lucide-react';
 import { AuthSession } from '../../../lib/auth/session';
+import { useAuth } from '../../../lib/auth/AuthContext';
+import { useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../../lib/api/client';
 import Link from 'next/link';
 
 export default function AcceptInvitePage({ params }: { params: Promise<{ token: string }> }) {
   const router = useRouter();
   const { toast } = useToast();
+  const { refreshContext } = useAuth();
+  const queryClient = useQueryClient();
   const { mutate: acceptInvite, isPending: isAccepting, isSuccess, isError, error } = useAcceptInvite();
 
   const { token } = use(params);
   const isLoggedIn = !!AuthSession.getCurrentUser();
 
   const { data: inviteDetails, isLoading: isDetailsLoading } = useInvitationDetails(token);
+  const acceptTriggeredRef = useRef<string | null>(null);
 
   useEffect(() => {
-    // Only attempt to accept if logged in AND the invite is valid (PENDING)
-    if (isLoggedIn && inviteDetails?.status === 'PENDING') {
+    // Only attempt to accept once per token if logged in AND the invite is PENDING
+    if (isLoggedIn && inviteDetails?.status === 'PENDING' && acceptTriggeredRef.current !== token) {
+      acceptTriggeredRef.current = token;
       acceptInvite(token, {
-        onSuccess: () => {
+        onSuccess: (res: any) => {
+          const currentUser = AuthSession.getCurrentUser();
+          if (currentUser && res?.organization) {
+            AuthSession.setSession(currentUser, res.organization);
+            AuthSession.setPreferredOrganizationId(currentUser.id, res.organization.id);
+            refreshContext();
+            queryClient.clear();
+          }
           toast('success', `You have joined ${inviteDetails.organizationName}!`);
           setTimeout(() => router.push('/dashboard'), 1500);
         },
         onError: () => {},
       });
     }
-  }, [token, isLoggedIn, inviteDetails, acceptInvite, toast, router]);
+  }, [token, isLoggedIn, inviteDetails, acceptInvite, toast, router, refreshContext, queryClient]);
 
   // Unified Apple Frosted Glass Wrapper
   const Wrapper = ({ children }: { children: React.ReactNode }) => (

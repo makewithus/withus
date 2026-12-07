@@ -80,6 +80,7 @@ export const rolePermissions: Record<string, readonly string[]> = {
     'ORGANIZATION_READ',
     'MEMBER_READ',
     'VAULT_READ',
+    'VAULT_CREATE',
     'SECRET_READ',
     'APPLICATION_READ',
     'APPROVAL_READ',
@@ -87,6 +88,47 @@ export const rolePermissions: Record<string, readonly string[]> = {
     'INTEGRATION_READ',
   ],
 } as const;
+
+export interface VaultOwnershipSubject {
+  createdBy?: string | null;
+  ownerRole?: string | null;
+  ownerName?: string | null;
+  ownerEmail?: string | null;
+}
+
+/**
+ * Mirrors backend VaultsService.assertCanManageVault for UI gating.
+ *  - Vault creator (`vault.createdBy === userId`) owns and can manage their vault.
+ *  - MEMBER-created vaults cannot be modified/revealed directly by OWNER/ADMIN.
+ *  - OWNER/ADMIN/legacy vaults keep shared OWNER/ADMIN management rights.
+ */
+export function canManageVault(
+  vault: VaultOwnershipSubject | null | undefined,
+  userId: string | null | undefined,
+  orgRole: OrgRole | null | undefined,
+): boolean {
+  if (!vault || !userId) return false;
+  if (vault.createdBy && vault.createdBy === userId) return true;
+  if (vault.createdBy && vault.ownerRole === 'MEMBER') return false;
+  return orgRole === 'OWNER' || orgRole === 'ADMIN';
+}
+
+export function canDeleteVaultRecord(
+  vault: VaultOwnershipSubject | null | undefined,
+  userId: string | null | undefined,
+  orgRole: OrgRole | null | undefined,
+): boolean {
+  if (!vault || !userId) return false;
+  if (vault.createdBy && vault.createdBy === userId) return true;
+  if (vault.createdBy && vault.ownerRole === 'MEMBER') return false;
+  return orgRole === 'OWNER';
+}
+
+export function getVaultRoleLabel(ownerRole: string | null | undefined): 'Owner' | 'Admin' | 'Member' {
+  if (ownerRole === 'MEMBER') return 'Member';
+  if (ownerRole === 'ADMIN') return 'Admin';
+  return 'Owner';
+}
 
 /**
  * Returns true if the given role has the specified permission.

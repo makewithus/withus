@@ -263,12 +263,8 @@ export class AuthService {
       newLoginFamilyId, // Embed familyId so session-status can verify this exact session
     );
 
-    // Fetch the user's first/default organization
-    const firstMembership = await this.prisma.organizationMember.findFirst({
-      where: { userId: user.id },
-      include: { organization: true },
-      orderBy: { joinedAt: 'asc' },
-    });
+    // Fetch the user's active primary organization
+    const firstMembership = await this.resolveDefaultMembership(user.id);
 
     // ─── Login tracking (Phase 1D) ────────────────────────────────────────────
     // Write lastLoginAt — additive, fire-and-forget, non-blocking.
@@ -876,10 +872,7 @@ export class AuthService {
       data: { lastLoginAt: new Date() },
     });
 
-    const firstMembership = await this.prisma.organizationMember.findFirst({
-      where: { userId: user.id },
-      orderBy: { joinedAt: 'asc' },
-    });
+    const firstMembership = await this.resolveDefaultMembership(user.id);
 
     if (firstMembership?.organizationId) {
       this.eventEmitter.emit('audit.log', {
@@ -955,11 +948,7 @@ export class AuthService {
       throw new UnauthorizedException('Session is no longer valid');
     }
 
-    const firstMembership = await this.prisma.organizationMember.findFirst({
-      where: { userId: user.id },
-      include: { organization: true },
-      orderBy: { joinedAt: 'asc' },
-    });
+    const firstMembership = await this.resolveDefaultMembership(user.id);
 
     return {
       user: {
@@ -972,6 +961,46 @@ export class AuthService {
         ? { ...firstMembership.organization, role: firstMembership.role }
         : null,
     };
+  }
+
+  /**
+   * Resolves the user's default active organization (excluding removed memberships).
+   * If an earlier auto-created personal workspace has 0 vaults and a newer active
+   * org already has vaults (e.g. an invited org), prefers the first non-empty org.
+   */
+  private async resolveDefaultMembership(userId: string) {
+    if (typeof this.prisma.organizationMember?.findMany === 'function') {
+      const memberships = await this.prisma.organizationMember.findMany({
+        where: { userId, removedAt: null },
+        include: { organization: true },
+        orderBy: { joinedAt: 'asc' },
+      });
+      if (memberships.length <= 1) {
+        return memberships[0] ?? null;
+      }
+
+      if (typeof this.prisma.vault?.count === 'function') {
+        const vaultCounts = await Promise.all(
+          memberships.map((m) =>
+            this.prisma.vault.count({
+              where: { organizationId: m.organizationId, deletedAt: null },
+            }),
+          ),
+        );
+        const firstNonEmptyIdx = vaultCounts.findIndex((count) => count > 0);
+        if (firstNonEmptyIdx !== -1) {
+          return memberships[firstNonEmptyIdx];
+        }
+      }
+
+      return memberships[memberships.length - 1];
+    }
+
+    return this.prisma.organizationMember.findFirst({
+      where: { userId, removedAt: null },
+      include: { organization: true },
+      orderBy: { joinedAt: 'asc' },
+    });
   }
 
   private async fetchGoogleProfile(code: string) {

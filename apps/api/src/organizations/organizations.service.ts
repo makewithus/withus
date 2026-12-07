@@ -115,6 +115,21 @@ export class OrganizationsService {
     return memberships.map((m) => m.organization);
   }
 
+  async findMembershipsForUser(userId: string) {
+    const memberships = await this.prisma.organizationMember.findMany({
+      where: { userId, removedAt: null },
+      include: {
+        organization: true,
+      },
+      orderBy: { joinedAt: 'desc' },
+    });
+
+    return memberships.map((m) => ({
+      ...m.organization,
+      role: m.role,
+    }));
+  }
+
   async findOne(orgId: string) {
     return this.prisma.organization.findUniqueOrThrow({ where: { id: orgId } });
   }
@@ -221,11 +236,14 @@ export class OrganizationsService {
     const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
     });
-    if (user.email !== invitation.email) {
+    if (user.email.toLowerCase() !== invitation.email.toLowerCase()) {
       throw new ConflictException(
         'This invitation was sent to a different email address',
       );
     }
+
+    let memberRole: string = 'MEMBER';
+    let joinedOrganization: any = null;
 
     await this.prisma.$transaction(async (tx) => {
       await tx.organizationInvitation.update({
@@ -233,20 +251,59 @@ export class OrganizationsService {
         data: { status: 'ACCEPTED', updatedBy: userId },
       });
 
-      // Subscription entitlement check — additive on top of existing RBAC
-      // Check here (not only at invite) because the invitee might accept after plan downgrade
-      await this.entitlements.assertCanAddUser(invitation.organizationId);
+      const existingMember =
+        typeof tx.organizationMember?.findUnique === 'function'
+          ? await tx.organizationMember.findUnique({
+              where: {
+                organizationId_userId: {
+                  organizationId: invitation.organizationId,
+                  userId,
+                },
+              },
+            })
+          : null;
 
-      await tx.organizationMember.create({
-        data: {
-          organizationId: invitation.organizationId,
-          userId: userId,
-          role: 'MEMBER',
-          invitedBy: invitation.invitedBy,
-          createdBy: userId,
-          updatedBy: userId,
-        },
-      });
+      if (existingMember) {
+        if (existingMember.removedAt !== null) {
+          // Subscription entitlement check — only consumes a seat if restoring a removed member
+          await this.entitlements.assertCanAddUser(invitation.organizationId);
+          if (typeof tx.organizationMember.update === 'function') {
+            await tx.organizationMember.update({
+              where: { id: existingMember.id },
+              data: {
+                role: 'MEMBER',
+                removedAt: null,
+                invitedBy: invitation.invitedBy,
+                updatedBy: userId,
+              },
+            });
+          }
+          memberRole = 'MEMBER';
+        } else {
+          memberRole = existingMember.role;
+        }
+      } else {
+        // Subscription entitlement check — additive on top of existing RBAC
+        // Check here (not only at invite) because the invitee might accept after plan downgrade
+        await this.entitlements.assertCanAddUser(invitation.organizationId);
+
+        await tx.organizationMember.create({
+          data: {
+            organizationId: invitation.organizationId,
+            userId: userId,
+            role: 'MEMBER',
+            invitedBy: invitation.invitedBy,
+            createdBy: userId,
+            updatedBy: userId,
+          },
+        });
+      }
+
+      if (typeof tx.organization?.findUnique === 'function') {
+        joinedOrganization = await tx.organization.findUnique({
+          where: { id: invitation.organizationId },
+        });
+      }
     });
 
     this.eventEmitter.emit(
@@ -254,7 +311,12 @@ export class OrganizationsService {
       new InvitationAcceptedEvent(invitation.organizationId, userId),
     );
 
-    return { success: true };
+    return {
+      success: true,
+      ...(joinedOrganization
+        ? { organization: { ...joinedOrganization, role: memberRole } }
+        : {}),
+    };
   }
 
   async getPendingInvitations(orgId: string) {

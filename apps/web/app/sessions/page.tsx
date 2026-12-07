@@ -12,20 +12,30 @@ import { Plus, Trash2, Clock, CheckCircle2, XCircle, Eye, Loader2, Users, ArrowR
 import { SessionStatus } from '@repo/types';
 import { useAuth } from '../../lib/auth/AuthContext';
 import { useToast } from '../../components/common/Toast';
-import { hasPermission } from '../../lib/auth/permissions';
+import { hasPermission, canManageVault } from '../../lib/auth/permissions';
+import { useVaults } from '../../hooks/useVaults';
 
 export default function SessionsPage() {
-  const { organization } = useAuth();
+  const { organization, user } = useAuth();
   const orgId = organization?.id || '';
+  const role = (organization as any)?.role as string | undefined;
   const { toast } = useToast();
 
   const { data: incomingSessions, isLoading: isLoadingIncoming, refetch: refetchIncoming } = useIncomingSessions(orgId);
   const { data: outgoingSessions, isLoading: isLoadingOutgoing } = useOutgoingSessions(orgId);
+  const { data: vaultsData } = useVaults(orgId, 1, 100);
+  const vaults = vaultsData?.items ?? [];
   const { mutate: revokeSession, isPending: isRevoking } = useRevokeSession(orgId);
 
   const canGrantAccess = hasPermission(organization?.role, 'SESSION_REVOKE');
+  const hasOwnedVaults = vaults.some((v) => canManageVault(v, user?.id, role));
+  const hasOtherVaults = vaults.some((v) => !canManageVault(v, user?.id, role));
+  const showGrantButton = canGrantAccess || hasOwnedVaults;
+  const showRequestButton = !canGrantAccess || hasOtherVaults;
+  const showOutgoingSection =
+    canGrantAccess || hasOwnedVaults || (outgoingSessions?.length ?? 0) > 0;
 
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [modalMode, setModalMode] = useState<'grant' | 'request' | null>(null);
   const [incPage, setIncPage] = useState(1);
   const [outPage, setOutPage] = useState(1);
   const ITEMS_PER_PAGE = 5;
@@ -108,13 +118,30 @@ export default function SessionsPage() {
           </div>
 
           {canCreateSession && (
-            <button
-              onClick={() => setIsModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-medium shadow-sm transition-colors flex-shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>{canGrantAccess ? 'Create Delegated Session' : 'Request Temporary Access'}</span>
-            </button>
+            <div className="flex items-center gap-2 flex-wrap flex-shrink-0">
+              {showRequestButton && (
+                <button
+                  onClick={() => setModalMode('request')}
+                  className={
+                    showGrantButton
+                      ? 'inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#D2D2D7] dark:border-[#38383A] bg-white dark:bg-[#1C1C1E] hover:bg-[#F5F5F7] dark:hover:bg-[#2C2C2E] text-[#1D1D1F] dark:text-[#F5F5F7] text-xs font-medium shadow-sm transition-colors flex-shrink-0'
+                      : 'inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-medium shadow-sm transition-colors flex-shrink-0'
+                  }
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Request Temporary Access</span>
+                </button>
+              )}
+              {showGrantButton && (
+                <button
+                  onClick={() => setModalMode('grant')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-medium shadow-sm transition-colors flex-shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Create Delegated Session</span>
+                </button>
+              )}
+            </div>
           )}
         </div>
 
@@ -224,7 +251,7 @@ export default function SessionsPage() {
             </div>
           </section>
   
-          {canGrantAccess && (
+          {showOutgoingSection && (
             <section className="space-y-3">
               <div className="flex justify-between items-end px-1">
                 <h2 className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
@@ -317,19 +344,16 @@ export default function SessionsPage() {
           )}
         </div>
 
-        {canGrantAccess ? (
-          <CreateSessionModal
-            orgId={orgId}
-            isOpen={isModalOpen}
-            onClose={() => setIsModalOpen(false)}
-          />
-        ) : (
-          <RequestAccessModal
-            orgId={orgId}
-            isOpen={isModalOpen}
-            onClose={() => setIsModalOpen(false)}
-          />
-        )}
+        <CreateSessionModal
+          orgId={orgId}
+          isOpen={modalMode === 'grant'}
+          onClose={() => setModalMode(null)}
+        />
+        <RequestAccessModal
+          orgId={orgId}
+          isOpen={modalMode === 'request'}
+          onClose={() => setModalMode(null)}
+        />
 
         {/* Revoke Confirm Modal */}
         <ConfirmModal

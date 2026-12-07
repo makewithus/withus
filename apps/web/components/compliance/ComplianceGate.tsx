@@ -46,6 +46,8 @@ export default function ComplianceGate() {
 
   useEffect(() => {
     if (!organization?.id || !user || isLoading) return;
+    setStatus(null);
+    setFetchError(false);
     billingApi
       .getComplianceStatus(organization.id)
       .then(setStatus)
@@ -149,7 +151,9 @@ export default function ComplianceGate() {
   }
 
   // ── Platform-selection gate ──────────────────────────────────────────────────
-  // Not shown: loading, unauthenticated, fetch failure, PRO/BUSINESS, already COMPLIANT, or exempt pages.
+  // Not shown: loading, unauthenticated, fetch failure, PRO/BUSINESS, already COMPLIANT,
+  // exempt pages, or invited MEMBER users (only OWNER/ADMIN select org platforms).
+  const orgRole = (organization as any)?.role as string | undefined;
   if (
     isLoading ||
     !organization?.id ||
@@ -157,7 +161,8 @@ export default function ComplianceGate() {
     fetchError ||
     !status ||
     status.complianceState !== "PLATFORM_SELECTION_REQUIRED" ||
-    isExemptPage
+    isExemptPage ||
+    orgRole === "MEMBER"
   ) {
     return null;
   }

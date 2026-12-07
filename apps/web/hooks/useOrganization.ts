@@ -6,6 +6,14 @@ export const orgKeys = {
   members: (orgId: string) => ['organization', orgId, 'members'] as const,
 };
 
+export function useMyOrganizations(enabled = true) {
+  return useQuery({
+    queryKey: ['organizations', 'memberships'] as const,
+    queryFn: () => organizationsApi.getMemberships(),
+    enabled,
+  });
+}
+
 export function useOrganization(orgId: string) {
   return useQuery({
     queryKey: orgKeys.detail(orgId),

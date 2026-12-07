@@ -139,8 +139,9 @@ export default function ApprovalsPage() {
           </div>
         </div>
 
-        {/* Pending Approvals (Admin view) */}
-        {organization?.role !== 'MEMBER' && (
+        {/* Pending Approvals (Admin view or Vault Owner review view) */}
+        {(organization?.role !== 'MEMBER' ||
+          (pendingApprovalsToReview && pendingApprovalsToReview.length > 0)) && (
           <section className="space-y-2.5">
             <div className="flex justify-between items-center px-0.5">
               <div className="flex items-center gap-2">

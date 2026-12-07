@@ -12,7 +12,20 @@ export interface OrganizationMember {
   };
 }
 
+export interface UserOrganizationMembership {
+  id: string;
+  name: string;
+  slug?: string;
+  role: string;
+  settings?: any;
+}
+
 export const organizationsApi = {
+  getMemberships: async (): Promise<UserOrganizationMembership[]> => {
+    const response = await apiClient.get('/organizations/memberships');
+    return response.data?.data || [];
+  },
+
   getOrganization: async (orgId: string) => {
     const response = await apiClient.get(`/organizations/${orgId}`);
     return response.data?.data;

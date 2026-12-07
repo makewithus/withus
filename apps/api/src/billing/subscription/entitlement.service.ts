@@ -347,7 +347,26 @@ export class EntitlementService {
   async confirmPlatformSelection(
     organizationId: string,
     platforms: string[],
+    actorUserId?: string,
   ): Promise<void> {
+    if (actorUserId) {
+      const member = await this.prisma.organizationMember.findUnique({
+        where: {
+          organizationId_userId: { organizationId, userId: actorUserId },
+        },
+        select: { role: true, removedAt: true },
+      });
+      if (
+        !member ||
+        member.removedAt !== null ||
+        (member.role !== 'OWNER' && member.role !== 'ADMIN')
+      ) {
+        throw new ForbiddenException(
+          'Only workspace owners or admins can select Free-plan platforms.',
+        );
+      }
+    }
+
     // Server-side validation — never trust client
     if (platforms.length !== 2) {
       throw new ForbiddenException(

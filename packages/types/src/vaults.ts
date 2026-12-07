@@ -59,6 +59,10 @@ export interface VaultResponse {
   name: string;
   description: string | null;
   platformId: string | null; // null for generic vaults, e.g. 'GITHUB' for platform vaults
+  createdBy?: string | null;
+  ownerRole?: "OWNER" | "ADMIN" | "MEMBER" | string | null;
+  ownerName?: string | null;
+  ownerEmail?: string | null;
   createdAt: Date;
   updatedAt: Date;
   deletedAt: Date | null;

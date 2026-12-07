@@ -268,7 +268,7 @@ export default function PermissionMatrixPage() {
               )}
             </div>
             <p className="text-xs text-[#636366] dark:text-[#AEAEB2] leading-relaxed">
-              Standard consumer access. Can view permitted vaults, request delegated credential sessions, and browse team directory.
+              Can create and manage their own vaults, view workspace vaults, request delegated sessions, and approve requests targeting their own vaults.
             </p>
           </div>
         </div>

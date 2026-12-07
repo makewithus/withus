@@ -17,7 +17,8 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { apiClient } from '../../lib/api/client';
-import { AuthSession } from '../../lib/auth/session';
+import { AuthSession, applySessionWithPreferredOrg } from '../../lib/auth/session';
+import { organizationsApi } from '../../lib/api/organizations';
 import { useToast } from '../../components/common/Toast';
 import { useAuth } from '../../lib/auth/AuthContext';
 import { WithUsStar } from '../../components/common/WithUsLogo';
@@ -86,12 +87,15 @@ function LoginForm() {
     try {
       const response = await apiClient.post('/auth/login', { email, password });
       if (response.data?.user) {
-        AuthSession.setSession(
-          {
-            ...response.data.user,
-            isSuperAdmin: response.data.user.isSuperAdmin ?? false,
-          },
-          response.data.organization
+        const sessionUser = {
+          ...response.data.user,
+          isSuperAdmin: response.data.user.isSuperAdmin ?? false,
+        };
+        await applySessionWithPreferredOrg(
+          sessionUser,
+          response.data.organization,
+          () => organizationsApi.getMemberships(),
+          redirectParam.includes('/invite/'),
         );
         refreshContext();
         toast('success', `Welcome back, ${response.data.user?.fullName?.split(' ')[0] || 'there'}!`);

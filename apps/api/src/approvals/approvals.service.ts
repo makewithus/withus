@@ -2,6 +2,7 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
@@ -11,6 +12,10 @@ import { CreateSessionDto } from '../sessions/dto/sessions.dto';
 import { ApprovalRequestedEvent } from './events/approval-requested.event';
 import { ApprovalApprovedEvent } from './events/approval-approved.event';
 import { ApprovalRejectedEvent } from './events/approval-rejected.event';
+import {
+  resolveTargetVaultOwner,
+  resolveTargetVaultOwnersBatch,
+} from './approval-policy.service';
 
 @Injectable()
 export class ApprovalsService {
@@ -80,6 +85,44 @@ export class ApprovalsService {
         );
       }
 
+      if (typeof this.prisma?.organizationMember?.findUnique === 'function') {
+        const resolver = await this.prisma.organizationMember.findUnique({
+          where: {
+            organizationId_userId: {
+              organizationId,
+              userId: resolvedByUserId,
+            },
+          },
+          select: { role: true, removedAt: true },
+        });
+        if (!resolver || resolver.removedAt !== null) {
+          throw new ForbiddenException(
+            'You are not an active member of this organization.',
+          );
+        }
+
+        const targetVault =
+          request.type === 'DELEGATED_SESSION'
+            ? await resolveTargetVaultOwner(
+                this.prisma,
+                organizationId,
+                request.requestPayload as any,
+              )
+            : null;
+
+        if (targetVault?.isMemberOwned) {
+          if (targetVault.createdBy !== resolvedByUserId) {
+            throw new ForbiddenException(
+              'Only the vault owner can approve or reject access requests for this vault.',
+            );
+          }
+        } else if (resolver.role !== 'OWNER' && resolver.role !== 'ADMIN') {
+          throw new ForbiddenException(
+            'Only workspace owners or admins can approve or reject this request.',
+          );
+        }
+      }
+
       // 2. Update state
       const updatedRequest = await tx.approvalRequest.update({
         where: { id: approvalId },
@@ -133,7 +176,7 @@ export class ApprovalsService {
     });
   }
 
-  async getPendingApprovals(organizationId: string) {
+  async getPendingApprovals(organizationId: string, viewerUserId?: string) {
     const requests = await this.prisma.approvalRequest.findMany({
       where: {
         organizationId,
@@ -144,7 +187,44 @@ export class ApprovalsService {
         requester: { select: { fullName: true, email: true } },
       },
     });
-    return this.withResourceNames(requests);
+
+    if (
+      !viewerUserId ||
+      typeof this.prisma?.organizationMember?.findUnique !== 'function'
+    ) {
+      return this.withResourceNames(requests);
+    }
+
+    const viewer = await this.prisma.organizationMember.findUnique({
+      where: {
+        organizationId_userId: { organizationId, userId: viewerUserId },
+      },
+      select: { role: true, removedAt: true },
+    });
+    if (!viewer || viewer.removedAt !== null) {
+      return [];
+    }
+
+    const ownerships = await resolveTargetVaultOwnersBatch(
+      this.prisma,
+      organizationId,
+      requests.map((r) => r.requestPayload as any),
+    );
+
+    const visibleRequests = requests.filter((req, idx) => {
+      const target = ownerships[idx];
+      if (viewer.role === 'MEMBER') {
+        return (
+          Boolean(target?.isMemberOwned) &&
+          target?.createdBy === viewerUserId &&
+          req.requesterId !== viewerUserId
+        );
+      }
+      // OWNER / ADMIN review org/admin vaults and integrations, not a MEMBER's private vault.
+      return !(target?.isMemberOwned && target.createdBy !== viewerUserId);
+    });
+
+    return this.withResourceNames(visibleRequests);
   }
 
   async getMyRequests(organizationId: string, requesterId: string) {

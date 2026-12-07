@@ -97,6 +97,9 @@ function RegisterForm() {
 
       if (response.data?.user) {
         AuthSession.setSession(response.data.user, response.data.organization);
+        if (response.data.organization?.id) {
+          AuthSession.setPreferredOrganizationId(response.data.user.id, response.data.organization.id);
+        }
         refreshContext();
 
         if (isInviteFlow) {

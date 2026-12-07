@@ -53,6 +53,7 @@ Maintain the existing WITHUS design system. Follow the current spacing, typograp
 Check whether an existing component already satisfies the requirement. Extend if appropriate. Create new only when no suitable reusable option exists.
 
 ## 15. Git Safety Rules & Commit Discipline (Mandatory)
+- **STRICT PROHIBITION**: NEVER commit, merge, or push under ANY circumstance unless the user EXPLICITLY asks or commands you to commit, merge, or push. Never commit, merge, or push proactively, automatically, or for cleanup. Wait for explicit user instruction every single time.
 - NEVER commit directly to `main` unless explicitly requested by the user.
 - NEVER push directly to `main` unless explicitly requested by the user.
 - NEVER push to `origin` unless explicitly requested by the user. Push ONLY to `personal`.

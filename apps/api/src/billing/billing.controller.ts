@@ -131,10 +131,13 @@ export class BillingController {
   async confirmPlatformSelection(
     @Param('orgId') orgId: string,
     @Body() body: { platforms: string[] },
+    @Req() req?: Request & { user?: { id?: string; userId?: string } },
   ) {
+    const actorUserId = req?.user?.id ?? req?.user?.userId;
     await this.entitlementService.confirmPlatformSelection(
       orgId,
       body.platforms ?? [],
+      actorUserId,
     );
     return { success: true };
   }

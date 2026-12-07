@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { AuthSession } from '../../../../lib/auth/session';
+import { AuthSession, applySessionWithPreferredOrg } from '../../../../lib/auth/session';
+import { organizationsApi } from '../../../../lib/api/organizations';
 import { useAuth } from '../../../../lib/auth/AuthContext';
 import { useToast } from '../../../../components/common/Toast';
 import { Loader2 } from 'lucide-react';
@@ -42,11 +43,17 @@ function GoogleCallbackContent() {
 
     apiClient
       .get('/auth/session')
-      .then(({ data }) => {
+      .then(async ({ data }) => {
         if (!data?.user) throw new Error('Missing session');
-        AuthSession.setSession(
-          { ...data.user, isSuperAdmin: data.user.isSuperAdmin ?? false },
-          data.organization || null
+        const sessionUser = {
+          ...data.user,
+          isSuperAdmin: data.user.isSuperAdmin ?? false,
+        };
+        await applySessionWithPreferredOrg(
+          sessionUser,
+          data.organization || null,
+          () => organizationsApi.getMemberships(),
+          redirect.includes('/invite/'),
         );
         refreshContext();
         const firstName = data.user.fullName?.split(' ')[0] || 'there';

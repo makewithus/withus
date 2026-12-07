@@ -4,13 +4,13 @@ import { CreateVaultDto } from '@repo/types';
 
 export const vaultKeys = {
   all: (orgId: string) => ['vaults', orgId] as const,
-  list: (orgId: string, page: number) => ['vaults', orgId, 'list', page] as const,
+  list: (orgId: string, page: number, limit = 20) => ['vaults', orgId, 'list', page, limit] as const,
   detail: (orgId: string, vaultId: string) => ['vaults', orgId, vaultId] as const,
 };
 
 export function useVaults(orgId: string, page = 1, limit = 20) {
   return useQuery({
-    queryKey: vaultKeys.list(orgId, page),
+    queryKey: vaultKeys.list(orgId, page, limit),
     queryFn: () => vaultsApi.getVaults(orgId, page, limit),
     enabled: !!orgId,
     placeholderData: (prev) => prev, // Keep previous page data while fetching next

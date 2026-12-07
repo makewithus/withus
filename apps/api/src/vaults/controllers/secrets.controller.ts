@@ -32,6 +32,7 @@ import type { RequestWithUser } from '../../common/interfaces/request-with-user.
 import { OrganizationContext } from '../../authorization/decorators/organization-context.decorator';
 import { EntitlementService } from '../../billing/subscription/entitlement.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { VaultsService } from '../vaults.service';
 
 @ApiTags('Secrets')
 @ApiBearerAuth()
@@ -43,11 +44,12 @@ export class SecretsController {
     private readonly secretService: SecretLifecycleService,
     private readonly prisma: PrismaService,
     @Optional() private readonly entitlementService: EntitlementService,
+    @Optional() private readonly vaultsService?: VaultsService,
   ) {}
 
   @Post()
   @ApiOperation({ summary: 'Create a new secret in a vault' })
-  @RequirePermissions(Permission.SECRET_CREATE)
+  @RequirePermissions(Permission.SECRET_READ)
   async createSecret(
     @Param('orgId') orgId: string,
     @Param('vaultId') vaultId: string,
@@ -55,6 +57,14 @@ export class SecretsController {
     @Body(new ZodValidationPipe(CreateSecretSchema)) dto: CreateSecretDto,
   ) {
     await this.assertVaultInOrg(orgId, vaultId);
+    if (this.vaultsService) {
+      await this.vaultsService.assertCanManageVault(
+        orgId,
+        vaultId,
+        req.user.id,
+        'secret_write',
+      );
+    }
     return this.secretService.createSecret({
       vaultId,
       name: dto.name,
@@ -107,18 +117,42 @@ export class SecretsController {
     }
   }
 
+  private async assertSecretInVault(
+    orgId: string,
+    vaultId: string,
+    secretId: string,
+  ) {
+    await this.assertVaultInOrg(orgId, vaultId);
+    const secret = await this.secretService.getSecretMetadataById(secretId);
+    if (secret.vaultId !== vaultId) {
+      throw new NotFoundException('Secret not found');
+    }
+    return secret;
+  }
+
   @Post(':secretId/reveal')
   @ApiOperation({ summary: 'Reveal the plaintext value of a secret' })
-  @RequirePermissions(Permission.SECRET_REVEAL)
+  @RequirePermissions(Permission.SECRET_READ)
   async revealSecret(
     @Param('orgId') orgId: string,
+    @Param('vaultId') vaultId: string,
     @Param('secretId') secretId: string,
     @Request() req: RequestWithUser,
     @Body('reason') reason?: string,
   ) {
+    await this.assertSecretInVault(orgId, vaultId, secretId);
+    if (this.vaultsService) {
+      await this.vaultsService.assertCanManageVault(
+        orgId,
+        vaultId,
+        req.user.id,
+        'secret_reveal',
+      );
+    }
+
     // ── Entitlement checks (before decryption) ────────────────────────────
     // Load Secret→Vault→platformId from trusted DB state only.
-    // Existing RBAC (SECRET_REVEAL permission) already ran above via PermissionsGuard.
+    // Existing RBAC/ownership check already ran above.
     if (this.entitlementService) {
       // Check 1: org must not be over the FREE user limit (downgrade cleanup).
       await this.entitlementService.assertNotOverUserLimit(orgId);
@@ -151,13 +185,23 @@ export class SecretsController {
 
   @Patch(':secretId')
   @ApiOperation({ summary: 'Update the metadata of a secret' })
-  @RequirePermissions(Permission.SECRET_UPDATE)
+  @RequirePermissions(Permission.SECRET_READ)
   async updateSecret(
     @Param('orgId') orgId: string,
+    @Param('vaultId') vaultId: string,
     @Param('secretId') secretId: string,
     @Request() req: RequestWithUser,
     @Body() body: Record<string, unknown>,
   ) {
+    await this.assertSecretInVault(orgId, vaultId, secretId);
+    if (this.vaultsService) {
+      await this.vaultsService.assertCanManageVault(
+        orgId,
+        vaultId,
+        req.user.id,
+        'secret_write',
+      );
+    }
     // Determine if this is a plaintext update or a metadata update
     if ('plaintext' in body && body.plaintext !== undefined) {
       const dto = new ZodValidationPipe(UpdateSecretSchema).transform(body, {
@@ -187,12 +231,22 @@ export class SecretsController {
 
   @Delete(':secretId')
   @ApiOperation({ summary: 'Delete a secret' })
-  @RequirePermissions(Permission.SECRET_DELETE)
+  @RequirePermissions(Permission.SECRET_READ)
   async deleteSecret(
     @Param('orgId') orgId: string,
+    @Param('vaultId') vaultId: string,
     @Param('secretId') secretId: string,
     @Request() req: RequestWithUser,
   ) {
+    await this.assertSecretInVault(orgId, vaultId, secretId);
+    if (this.vaultsService) {
+      await this.vaultsService.assertCanManageVault(
+        orgId,
+        vaultId,
+        req.user.id,
+        'secret_write',
+      );
+    }
     return this.secretService.softDeleteSecret(secretId, req.user.id, orgId);
   }
 }

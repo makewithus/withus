@@ -68,6 +68,7 @@ export class PermissionEvaluator {
       Permission.ORGANIZATION_READ,
       Permission.MEMBER_READ,
       Permission.VAULT_READ,
+      Permission.VAULT_CREATE,
       Permission.SECRET_READ,
       Permission.APPLICATION_READ,
       Permission.APPROVAL_READ,
