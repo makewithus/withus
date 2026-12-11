@@ -1,116 +1,315 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import React, { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useParams } from 'next/navigation';
 import { superAdminApi } from '../../../../lib/api/superadmin';
+import { formatDate, formatDateTime } from '../../../../lib/formatters';
 import {
-  ArrowLeft, Building2, Users, Database, Zap, Plug2, Shield, Loader2,
-  CheckCircle, XCircle, CreditCard, AlertCircle, Clock, Activity,
+  SuperAdminCard,
+  SuperAdminBadge,
+  SuperAdminErrorBanner,
+  SuperAdminLoadingBlock,
+  SuperAdminEmptyBlock,
+  SuperAdminRefreshButton,
+  formatInr,
+  getErrorMessage,
+} from '../../../../components/super-admin/SuperAdminUi';
+import {
+  ArrowLeft,
+  Building2,
+  Users,
+  Database,
+  Zap,
+  Plug2,
+  Shield,
+  CheckCircle,
+  XCircle,
+  CreditCard,
+  Clock,
+  Activity,
+  CheckSquare,
+  Lock,
 } from 'lucide-react';
-import { formatDate } from '../../../../lib/formatters';
+
+function statusTone(status?: string): 'green' | 'amber' | 'red' | 'blue' | 'neutral' {
+  switch (status) {
+    case 'ACTIVE':
+    case 'SUCCESS':
+    case 'APPROVED':
+    case 'COMPLIANT':
+      return 'green';
+    case 'PENDING':
+    case 'CANCELLED':
+    case 'PLATFORM_SELECTION_REQUIRED':
+    case 'UPGRADE_PROMPT':
+      return 'amber';
+    case 'ERROR':
+    case 'PAST_DUE':
+    case 'FAILED':
+    case 'REJECTED':
+    case 'TEAM_CLEANUP_REQUIRED':
+      return 'red';
+    case 'REFUNDED':
+      return 'blue';
+    default:
+      return 'neutral';
+  }
+}
+
+interface OrgDetailResponse {
+  id: string;
+  name: string;
+  slug: string;
+  isActive: boolean;
+  createdAt: string;
+  lastActiveAt?: string | null;
+  activePresenceCount?: number;
+  activeSessionCount?: number;
+  pendingApprovalCount?: number;
+  secretCount?: number;
+  _count?: {
+    members?: number;
+    vaults?: number;
+    delegatedSessions?: number;
+    apiKeys?: number;
+    webhookSubscriptions?: number;
+  };
+  members?: {
+    role: string;
+    joinedAt?: string | null;
+    user: {
+      id: string;
+      email: string;
+      fullName?: string;
+      isActive: boolean;
+      lastLoginAt?: string | null;
+    };
+  }[];
+  vaults?: {
+    id: string;
+    name: string;
+    platformId?: string | null;
+    isolation?: string;
+    creatorEmail?: string | null;
+    _count?: { secrets?: number };
+  }[];
+  recentAudit?: {
+    id: string;
+    action: string;
+    resourceType?: string | null;
+    createdAt: string;
+    actor?: { email?: string } | null;
+  }[];
+  integrationConnections?: {
+    provider: string;
+    status: string;
+    lastCheckedAt?: string | null;
+    createdAt: string;
+    lastError?: string | null;
+  }[];
+  recentApprovals?: {
+    id: string;
+    type: string;
+    status: string;
+    reason?: string | null;
+    createdAt: string;
+    requester?: { email?: string } | null;
+  }[];
+  subscription?: {
+    plan: string;
+    billingCycle: string;
+    status: string;
+    currency: string;
+    totalAmount: number;
+    failureCount: number;
+    lastFailureReason?: string | null;
+    complianceState: string;
+    selectedPlatforms: string[];
+    currentPeriodEnd?: string | null;
+    cancelledAt?: string | null;
+    payments?: {
+      id: string;
+      hdfcOrderId: string;
+      type: string;
+      amount: number;
+      seatsAtCharge: number;
+      status: string;
+      refundedAmount?: number | null;
+      failureReason?: string | null;
+      processedAt?: string | null;
+      createdAt: string;
+    }[];
+  } | null;
+}
 
 export default function OrgDetailPage() {
   const params = useParams();
-  const router = useRouter();
-  const [org, setOrg] = useState<any>(null);
+  const orgId = params.id as string;
+
+  const [org, setOrg] = useState<OrgDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'overview' | 'users' | 'connections' | 'usage' | 'subscription'>('overview');
+  const [error, setError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<
+    'overview' | 'users' | 'connections' | 'usage' | 'subscription'
+  >('overview');
+
+  const fetchOrg = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const res = await superAdminApi.getOrganizationDetail(orgId);
+      setOrg(res.data);
+    } catch (e: unknown) {
+      setError(getErrorMessage(e, 'Failed to load organization details.'));
+      setOrg(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [orgId]);
 
   useEffect(() => {
-    superAdminApi.getOrganizationDetail(params.id as string)
-      .then((res) => setOrg(res.data))
-      .catch(() => setOrg(null))
-      .finally(() => setLoading(false));
-  }, [params.id]);
+    fetchOrg();
+  }, [fetchOrg]);
 
-  if (loading) return (
-    <div className="flex items-center justify-center h-64 text-premium-muted text-xs font-semibold gap-2">
-      <Loader2 className="w-4 h-4 animate-spin text-indigo-600 dark:text-indigo-400" />
-      Loading organization details...
-    </div>
-  );
+  if (loading) {
+    return <SuperAdminLoadingBlock label="Loading organization details..." />;
+  }
 
-  if (!org) return (
-    <div className="premium-card p-6 border-red-200 dark:border-red-900/50 bg-red-50/50 dark:bg-red-950/20 text-xs text-red-600 dark:text-red-400 font-semibold">
-      Organization not found.
-    </div>
-  );
+  if (error || !org) {
+    return (
+      <div className="max-w-5xl mx-auto space-y-4">
+        <Link
+          href="/superadmin/organizations"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#D2D2D7] dark:border-[#38383A] bg-white dark:bg-[#1C1C1E] text-xs font-medium text-[#1D1D1F] dark:text-[#F5F5F7] hover:bg-[#F5F5F7] dark:hover:bg-[#2C2C2E]"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" /> Back to Organizations
+        </Link>
+        <SuperAdminErrorBanner
+          message={error || 'Organization not found.'}
+          onRetry={fetchOrg}
+        />
+      </div>
+    );
+  }
 
-  const owner = org.members?.find((m: any) => m.role === 'OWNER');
+  const owner = org.members?.find((m) => m.role === 'OWNER');
+  const sub = org.subscription;
 
   const TABS = [
     { id: 'overview', label: 'Overview', icon: Building2 },
-    { id: 'users', label: 'Users', icon: Users },
-    { id: 'connections', label: 'Platform Connections', icon: Plug2 },
-    { id: 'usage', label: 'Usage', icon: Activity },
-    { id: 'subscription', label: 'Subscription', icon: CreditCard },
+    { id: 'users', label: `Users (${org.members?.length ?? 0})`, icon: Users },
+    {
+      id: 'connections',
+      label: `Integrations (${org.integrationConnections?.length ?? 0})`,
+      icon: Plug2,
+    },
+    { id: 'usage', label: 'Usage & Approvals', icon: Activity },
+    { id: 'subscription', label: 'Subscription & Billing', icon: CreditCard },
   ] as const;
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto">
-      <button
-        onClick={() => router.back()}
-        className="premium-button-secondary py-1.5 px-3 text-xs"
-      >
-        <ArrowLeft className="w-3.5 h-3.5 mr-1" /> Back to Organizations
-      </button>
+    <div className="max-w-6xl mx-auto space-y-6">
+      <div className="flex items-center justify-between">
+        <Link
+          href="/superadmin/organizations"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#D2D2D7] dark:border-[#38383A] bg-white dark:bg-[#1C1C1E] text-xs font-medium text-[#1D1D1F] dark:text-[#F5F5F7] hover:bg-[#F5F5F7] dark:hover:bg-[#2C2C2E] shadow-sm transition-colors"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" /> Back to Organizations
+        </Link>
+        <SuperAdminRefreshButton loading={loading} onClick={fetchOrg} />
+      </div>
 
       {/* Header Card */}
-      <div className="premium-card p-6 shadow-none">
+      <SuperAdminCard className="p-6">
         <div className="flex items-start gap-4">
-          <div className="w-12 h-12 flex items-center justify-center bg-slate-100 dark:bg-zinc-800 border border-premium flex-shrink-0">
-            <Building2 className="w-6 h-6 text-premium-main" />
+          <div className="w-12 h-12 rounded-xl bg-[#0071E3]/10 text-[#0071E3] flex items-center justify-center flex-shrink-0">
+            <Building2 className="w-6 h-6" />
           </div>
-          <div className="flex-1">
-            <div className="flex items-center justify-between">
-              <h1 className="text-xl font-bold text-premium-main tracking-tight">{org.name}</h1>
+          <div className="flex-1 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h1 className="text-xl font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] tracking-tight">
+                  {org.name}
+                </h1>
+                <SuperAdminBadge tone={sub?.plan && sub.plan !== 'FREE' ? 'blue' : 'neutral'}>
+                  {sub?.plan || 'FREE'}
+                </SuperAdminBadge>
+              </div>
               {org.isActive ? (
-                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-400 border border-emerald-200/20 dark:border-emerald-900/20">
-                  <CheckCircle className="w-3 h-3 mr-1" /> Active
-                </span>
+                <SuperAdminBadge tone="green">
+                  <CheckCircle className="w-3 h-3" /> Active
+                </SuperAdminBadge>
               ) : (
-                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-50 dark:bg-red-950/20 text-red-700 dark:text-red-400 border border-red-200/30 dark:border-red-900/30">
-                  <XCircle className="w-3 h-3 mr-1" /> Inactive
-                </span>
+                <SuperAdminBadge tone="red">
+                  <XCircle className="w-3 h-3" /> Inactive
+                </SuperAdminBadge>
               )}
             </div>
-            <p className="text-xs font-mono text-premium-muted mt-0.5">/{org.slug}</p>
-            <div className="flex flex-wrap gap-4 mt-3 text-xs text-premium-muted font-medium">
-              <span>Created: <strong className="text-premium-main">{formatDate(org.createdAt)}</strong></span>
-              <span>Owner: <strong className="text-premium-main">{owner?.user?.email || '—'}</strong></span>
-              <span>Last Active: <strong className="text-premium-main">{org.lastActiveAt ? formatDate(org.lastActiveAt) : '—'}</strong></span>
+            <p className="text-xs font-mono text-[#86868B] mt-0.5">/{org.slug}</p>
+            <div className="flex flex-wrap gap-x-5 gap-y-1 mt-3 text-xs text-[#86868B]">
+              <span>
+                Created:{' '}
+                <strong className="text-[#1D1D1F] dark:text-[#F5F5F7]">
+                  {formatDate(org.createdAt)}
+                </strong>
+              </span>
+              <span>
+                Owner:{' '}
+                <strong className="text-[#1D1D1F] dark:text-[#F5F5F7]">
+                  {owner?.user?.email || '—'}
+                </strong>
+              </span>
+              <span>
+                Last Audit:{' '}
+                <strong className="text-[#1D1D1F] dark:text-[#F5F5F7]">
+                  {org.lastActiveAt ? formatDateTime(org.lastActiveAt) : '—'}
+                </strong>
+              </span>
+              <span>
+                Live Extension Users:{' '}
+                <strong className="text-[#1D1D1F] dark:text-[#F5F5F7]">
+                  {org.activePresenceCount ?? 0}
+                </strong>
+              </span>
             </div>
           </div>
         </div>
 
-        {/* Stats Row */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-6 mt-4 border-t border-premium">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 pt-5 mt-5 border-t border-[#E5E5EA] dark:border-[#2C2C2E]">
           {[
-            { label: 'Members', value: org._count?.members ?? 0 },
-            { label: 'Vaults', value: org._count?.vaults ?? 0 },
-            { label: 'Secrets', value: org.secretCount ?? 0 },
+            { label: 'Active Members', value: org._count?.members ?? 0 },
+            { label: 'Active Vaults', value: org._count?.vaults ?? 0 },
+            { label: 'Active Secrets', value: org.secretCount ?? 0 },
             { label: 'Active Sessions', value: org.activeSessionCount ?? 0 },
+            { label: 'Pending Approvals', value: org.pendingApprovalCount ?? 0 },
           ].map((s) => (
-            <div key={s.label} className="space-y-1">
-              <div className="text-2xl font-bold text-premium-main font-number">{s.value}</div>
-              <div className="text-[10px] font-bold text-premium-muted uppercase tracking-wider">{s.label}</div>
+            <div key={s.label}>
+              <div className="text-2xl font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] font-number">
+                {s.value}
+              </div>
+              <div className="text-[11px] font-medium text-[#86868B] mt-0.5">
+                {s.label}
+              </div>
             </div>
           ))}
         </div>
-      </div>
+      </SuperAdminCard>
 
-      {/* Tab Navigation */}
-      <div className="flex items-center gap-1 border-b border-premium">
+      {/* Tabs */}
+      <div className="flex flex-wrap items-center gap-1 border-b border-[#E5E5EA] dark:border-[#2C2C2E]">
         {TABS.map((tab) => {
           const Icon = tab.icon;
+          const active = activeTab === tab.id;
           return (
             <button
               key={tab.id}
+              type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border-b-2 transition-colors ${
-                activeTab === tab.id
-                  ? 'border-zinc-900 dark:border-zinc-100 text-zinc-900 dark:text-zinc-100'
-                  : 'border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
+              className={`flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors ${
+                active
+                  ? 'border-[#0071E3] text-[#0071E3]'
+                  : 'border-transparent text-[#86868B] hover:text-[#1D1D1F] dark:hover:text-[#F5F5F7]'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -120,236 +319,422 @@ export default function OrgDetailPage() {
         })}
       </div>
 
-      {/* Tab Content */}
       {activeTab === 'overview' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Vaults */}
-          <div className="premium-card p-5 shadow-none space-y-4">
-            <h2 className="text-[10px] font-bold text-premium-muted uppercase tracking-wider border-b border-premium pb-2 flex items-center gap-1.5">
-              <Database className="w-3.5 h-3.5 text-premium-muted" /> Vaults
+          <SuperAdminCard className="p-5 space-y-4">
+            <h2 className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] pb-2.5 border-b border-[#E5E5EA] dark:border-[#2C2C2E] flex items-center gap-2">
+              <Database className="w-4 h-4 text-[#0071E3]" /> Vaults & Isolation
             </h2>
-            <div className="space-y-2">
-              {org.vaults?.slice(0, 8).map((v: any) => (
-                <div key={v.id} className="flex items-center justify-between py-1 border-b border-premium/50 last:border-b-0">
-                  <span className="text-xs font-semibold text-premium-main">{v.name}</span>
-                  <span className="text-[10px] font-bold text-premium-muted font-number">{v._count?.secrets ?? 0} secrets</span>
-                </div>
-              ))}
-              {org.vaults?.length === 0 && <div className="text-xs text-premium-muted py-2 font-medium">No vaults found.</div>}
-            </div>
-          </div>
-
-          {/* Recent Audit */}
-          <div className="premium-card p-5 shadow-none space-y-4">
-            <h2 className="text-[10px] font-bold text-premium-muted uppercase tracking-wider border-b border-premium pb-2 flex items-center gap-1.5">
-              <Shield className="w-3.5 h-3.5 text-premium-muted" /> Recent Audit Events
-            </h2>
-            <div className="space-y-2">
-              {org.recentAudit?.slice(0, 6).map((e: any) => (
-                <div key={e.id} className="flex items-start justify-between gap-2 py-1 border-b border-premium/50 last:border-b-0">
-                  <div>
-                    <div className="text-[11px] font-mono font-semibold text-premium-main">{e.action}</div>
-                    <div className="text-[10px] text-premium-muted font-medium">by {e.actor?.email || 'system'}</div>
+            {!org.vaults?.length ? (
+              <p className="text-xs text-[#86868B] py-2">No vaults created yet.</p>
+            ) : (
+              <div className="divide-y divide-[#E5E5EA] dark:divide-[#2C2C2E]">
+                {org.vaults.map((v) => (
+                  <div
+                    key={v.id}
+                    className="py-2.5 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          {v.name}
+                        </span>
+                        {v.platformId && (
+                          <SuperAdminBadge tone="blue">{v.platformId}</SuperAdminBadge>
+                        )}
+                        {v.isolation === 'MEMBER_ISOLATED' && (
+                          <SuperAdminBadge tone="purple">
+                            <Lock className="w-2.5 h-2.5" /> Member Vault
+                          </SuperAdminBadge>
+                        )}
+                      </div>
+                      {v.creatorEmail && (
+                        <p className="text-[11px] text-[#86868B] font-mono mt-0.5">
+                          by {v.creatorEmail}
+                        </p>
+                      )}
+                    </div>
+                    <span className="text-xs font-semibold text-[#86868B] font-number flex-shrink-0">
+                      {v._count?.secrets ?? 0} secrets
+                    </span>
                   </div>
-                  <span className="text-[10px] text-premium-muted font-bold whitespace-nowrap">{formatDate(e.createdAt)}</span>
-                </div>
-              ))}
-              {org.recentAudit?.length === 0 && <div className="text-xs text-premium-muted py-2 font-medium">No recent activity.</div>}
-            </div>
-          </div>
+                ))}
+              </div>
+            )}
+          </SuperAdminCard>
+
+          <SuperAdminCard className="p-5 space-y-4">
+            <h2 className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] pb-2.5 border-b border-[#E5E5EA] dark:border-[#2C2C2E] flex items-center gap-2">
+              <Shield className="w-4 h-4 text-[#0071E3]" /> Recent Audit Events
+            </h2>
+            {!org.recentAudit?.length ? (
+              <p className="text-xs text-[#86868B] py-2">No audit activity yet.</p>
+            ) : (
+              <div className="divide-y divide-[#E5E5EA] dark:divide-[#2C2C2E]">
+                {org.recentAudit.slice(0, 8).map((e) => (
+                  <div
+                    key={e.id}
+                    className="py-2.5 flex items-start justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-mono font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                        {e.action}
+                      </p>
+                      <p className="text-[11px] text-[#86868B]">
+                        {e.actor?.email || 'system'}
+                        {e.resourceType ? ` · ${e.resourceType}` : ''}
+                      </p>
+                    </div>
+                    <span className="text-[11px] text-[#86868B] font-number whitespace-nowrap">
+                      {formatDateTime(e.createdAt)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </SuperAdminCard>
         </div>
       )}
 
       {activeTab === 'users' && (
-        <div className="premium-card shadow-none overflow-hidden">
-          <div className="px-5 py-3 border-b border-premium">
-            <h2 className="text-[10px] font-bold text-premium-muted uppercase tracking-wider flex items-center gap-1.5">
-              <Users className="w-3.5 h-3.5" /> Organization Members ({org.members?.length ?? 0})
+        <SuperAdminCard className="overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-[#E5E5EA] dark:border-[#2C2C2E]">
+            <h2 className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+              Active Organization Members ({org.members?.length ?? 0})
             </h2>
           </div>
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="border-b border-premium">
-                <th className="px-5 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-premium-muted">Name</th>
-                <th className="px-5 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-premium-muted">Email</th>
-                <th className="px-5 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-premium-muted">Role</th>
-                <th className="px-5 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-premium-muted">Status</th>
-                <th className="px-5 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-premium-muted">Last Login</th>
-                <th className="px-5 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-premium-muted">Joined</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-premium">
-              {org.members?.map((m: any) => (
-                <tr key={m.user.id} className="hover:bg-zinc-50 dark:hover:bg-zinc-900/40 transition-colors">
-                  <td className="px-5 py-3 font-semibold text-premium-main">{m.user.fullName || '—'}</td>
-                  <td className="px-5 py-3 font-mono text-[11px] text-premium-muted">{m.user.email}</td>
-                  <td className="px-5 py-3">
-                    <span className="inline-block px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-slate-100 dark:bg-zinc-800 text-premium-main border border-premium/50 rounded">
-                      {m.role}
-                    </span>
-                  </td>
-                  <td className="px-5 py-3">
-                    {m.user.isActive ? (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
-                        <CheckCircle className="w-3 h-3" /> Active
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-zinc-500">
-                        <XCircle className="w-3 h-3" /> Inactive
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-5 py-3 text-premium-muted font-number text-[11px]">
-                    {m.user.lastLoginAt ? formatDate(m.user.lastLoginAt) : (
-                      <span className="text-zinc-400 italic">Never</span>
-                    )}
-                  </td>
-                  <td className="px-5 py-3 text-premium-muted font-number text-[11px]">
-                    {m.joinedAt ? formatDate(m.joinedAt) : '—'}
-                  </td>
-                </tr>
-              ))}
-              {org.members?.length === 0 && (
-                <tr>
-                  <td colSpan={6} className="px-5 py-8 text-center text-xs text-premium-muted">No members found.</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+          {!org.members?.length ? (
+            <SuperAdminEmptyBlock title="No active members found" />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-[#E5E5EA] dark:divide-[#2C2C2E]">
+                <thead className="bg-[#F5F5F7]/70 dark:bg-[#2C2C2E]/50">
+                  <tr>
+                    {[
+                      'Name',
+                      'Email',
+                      'Role',
+                      'Status',
+                      'Last Login',
+                      'Joined',
+                    ].map((h) => (
+                      <th
+                        key={h}
+                        className="px-5 py-3 text-left text-[11px] font-semibold text-[#86868B] uppercase tracking-wider"
+                      >
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E5E5EA] dark:divide-[#2C2C2E]">
+                  {org.members.map((m) => (
+                    <tr
+                      key={m.user.id}
+                      className="hover:bg-[#F5F5F7]/60 dark:hover:bg-[#2C2C2E]/40 transition-colors"
+                    >
+                      <td className="px-5 py-3.5 text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                        <Link
+                          href={`/superadmin/users/${m.user.id}`}
+                          className="hover:text-[#0071E3] transition-colors"
+                        >
+                          {m.user.fullName || '—'}
+                        </Link>
+                      </td>
+                      <td className="px-5 py-3.5 text-xs font-mono text-[#86868B]">
+                        {m.user.email}
+                      </td>
+                      <td className="px-5 py-3.5 text-xs">
+                        <SuperAdminBadge tone={m.role === 'OWNER' ? 'blue' : 'neutral'}>
+                          {m.role}
+                        </SuperAdminBadge>
+                      </td>
+                      <td className="px-5 py-3.5 text-xs">
+                        <SuperAdminBadge tone={m.user.isActive ? 'green' : 'red'}>
+                          {m.user.isActive ? 'Active' : 'Inactive'}
+                        </SuperAdminBadge>
+                      </td>
+                      <td className="px-5 py-3.5 text-xs text-[#86868B] font-number">
+                        {m.user.lastLoginAt ? formatDateTime(m.user.lastLoginAt) : 'Never'}
+                      </td>
+                      <td className="px-5 py-3.5 text-xs text-[#86868B] font-number">
+                        {m.joinedAt ? formatDate(m.joinedAt) : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </SuperAdminCard>
       )}
 
       {activeTab === 'connections' && (
-        <div className="premium-card shadow-none overflow-hidden">
-          <div className="px-5 py-3 border-b border-premium">
-            <h2 className="text-[10px] font-bold text-premium-muted uppercase tracking-wider flex items-center gap-1.5">
-              <Plug2 className="w-3.5 h-3.5" /> Platform Connections ({org.integrationConnections?.length ?? 0})
+        <SuperAdminCard className="overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-[#E5E5EA] dark:border-[#2C2C2E]">
+            <h2 className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+              Native Platform Connections ({org.integrationConnections?.length ?? 0})
             </h2>
           </div>
-          {org.integrationConnections?.length === 0 ? (
-            <div className="px-5 py-8 text-center text-xs text-premium-muted">No integrations connected.</div>
+          {!org.integrationConnections?.length ? (
+            <SuperAdminEmptyBlock
+              title="No native OAuth integrations connected"
+              description="Extensions and vault credentials still work independently."
+              icon={Plug2}
+            />
           ) : (
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="border-b border-premium">
-                  <th className="px-5 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-premium-muted">Provider</th>
-                  <th className="px-5 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-premium-muted">Status</th>
-                  <th className="px-5 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-premium-muted">Last Checked</th>
-                  <th className="px-5 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-premium-muted">Connected Since</th>
-                  <th className="px-5 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-premium-muted">Last Error</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-premium">
-                {org.integrationConnections?.map((ic: any) => (
-                  <tr key={ic.provider} className="hover:bg-zinc-50 dark:hover:bg-zinc-900/40 transition-colors">
-                    <td className="px-5 py-3 font-semibold text-premium-main">{ic.provider}</td>
-                    <td className="px-5 py-3">
-                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded text-[11px] font-semibold border ${
-                        ic.status === 'ACTIVE'
-                          ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
-                          : ic.status === 'ERROR'
-                          ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
-                          : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 border-zinc-200 dark:border-zinc-700'
-                      }`}>
-                        {ic.status}
-                      </span>
-                    </td>
-                    <td className="px-5 py-3 text-premium-muted text-[11px] font-number">{ic.lastCheckedAt ? formatDate(ic.lastCheckedAt) : '—'}</td>
-                    <td className="px-5 py-3 text-premium-muted text-[11px] font-number">{formatDate(ic.createdAt)}</td>
-                    <td className="px-5 py-3 text-rose-600 dark:text-rose-400 text-[11px] font-mono">{ic.lastError || '—'}</td>
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-[#E5E5EA] dark:divide-[#2C2C2E]">
+                <thead className="bg-[#F5F5F7]/70 dark:bg-[#2C2C2E]/50">
+                  <tr>
+                    {[
+                      'Provider',
+                      'Status',
+                      'Last Checked',
+                      'Connected Since',
+                      'Last Error',
+                    ].map((h) => (
+                      <th
+                        key={h}
+                        className="px-5 py-3 text-left text-[11px] font-semibold text-[#86868B] uppercase tracking-wider"
+                      >
+                        {h}
+                      </th>
+                    ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-[#E5E5EA] dark:divide-[#2C2C2E]">
+                  {org.integrationConnections.map((ic) => (
+                    <tr
+                      key={ic.provider}
+                      className="hover:bg-[#F5F5F7]/60 dark:hover:bg-[#2C2C2E]/40 transition-colors"
+                    >
+                      <td className="px-5 py-3.5 text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                        {ic.provider}
+                      </td>
+                      <td className="px-5 py-3.5 text-xs">
+                        <SuperAdminBadge tone={statusTone(ic.status)}>
+                          {ic.status}
+                        </SuperAdminBadge>
+                      </td>
+                      <td className="px-5 py-3.5 text-xs text-[#86868B] font-number">
+                        {ic.lastCheckedAt ? formatDateTime(ic.lastCheckedAt) : '—'}
+                      </td>
+                      <td className="px-5 py-3.5 text-xs text-[#86868B] font-number">
+                        {formatDate(ic.createdAt)}
+                      </td>
+                      <td className="px-5 py-3.5 text-xs font-mono text-[#FF3B30]">
+                        {ic.lastError || '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
-        </div>
+        </SuperAdminCard>
       )}
 
       {activeTab === 'usage' && (
         <div className="space-y-6">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
             {[
-              { label: 'Total Members', value: org._count?.members ?? 0, icon: Users },
-              { label: 'Vaults', value: org._count?.vaults ?? 0, icon: Database },
-              { label: 'Secrets', value: org.secretCount ?? 0, icon: Zap },
-              { label: 'Active Sessions', value: org.activeSessionCount ?? 0, icon: Activity },
-            ].map((s) => {
-              const Icon = s.icon;
+              { label: 'Total Sessions', value: org._count?.delegatedSessions ?? 0, icon: Zap },
+              { label: 'Pending Approvals', value: org.pendingApprovalCount ?? 0, icon: CheckSquare },
+              { label: 'Active API Keys', value: org._count?.apiKeys ?? 0, icon: Shield },
+              { label: 'Active Webhooks', value: org._count?.webhookSubscriptions ?? 0, icon: Activity },
+            ].map((item) => {
+              const Icon = item.icon;
               return (
-                <div key={s.label} className="premium-card p-4 shadow-none space-y-2">
-                  <div className="flex items-center gap-2">
-                    <Icon className="w-3.5 h-3.5 text-zinc-400" />
-                    <span className="text-[10px] font-bold text-premium-muted uppercase tracking-wider">{s.label}</span>
+                <SuperAdminCard key={item.label} className="p-4 space-y-1.5">
+                  <div className="flex items-center gap-2 text-xs text-[#86868B]">
+                    <Icon className="w-3.5 h-3.5 text-[#0071E3]" />
+                    <span>{item.label}</span>
                   </div>
-                  <div className="text-2xl font-bold text-premium-main font-number">{s.value}</div>
-                </div>
+                  <div className="text-2xl font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] font-number">
+                    {item.value}
+                  </div>
+                </SuperAdminCard>
               );
             })}
           </div>
 
-          <div className="premium-card p-5 shadow-none">
-            <h3 className="text-[10px] font-bold text-premium-muted uppercase tracking-wider mb-4 flex items-center gap-1.5 border-b border-premium pb-2">
-              <Clock className="w-3.5 h-3.5" /> Recent Activity (from Audit Log)
-            </h3>
-            <div className="space-y-2">
-              {org.recentAudit?.slice(0, 10).map((e: any) => (
-                <div key={e.id} className="flex items-start justify-between gap-2 py-1 border-b border-premium/50 last:border-b-0">
-                  <div>
-                    <span className="text-[11px] font-mono font-semibold text-premium-main">{e.action}</span>
-                    {e.actor?.email && <span className="text-[10px] text-premium-muted ml-2">by {e.actor.email}</span>}
-                    {e.resourceType && <span className="text-[10px] text-premium-muted ml-2">· {e.resourceType}</span>}
-                  </div>
-                  <span className="text-[10px] text-premium-muted font-bold whitespace-nowrap font-number">{formatDate(e.createdAt)}</span>
-                </div>
-              ))}
-              {(!org.recentAudit || org.recentAudit.length === 0) && (
-                <p className="text-xs text-premium-muted py-2">No recent activity.</p>
-              )}
+          <SuperAdminCard className="overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-[#E5E5EA] dark:border-[#2C2C2E]">
+              <h3 className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                Recent Access Approval Requests ({org.recentApprovals?.length ?? 0})
+              </h3>
             </div>
-          </div>
+            {!org.recentApprovals?.length ? (
+              <SuperAdminEmptyBlock
+                title="No approval requests"
+                description="Organization has zero recorded access requests."
+                icon={CheckSquare}
+              />
+            ) : (
+              <div className="divide-y divide-[#E5E5EA] dark:divide-[#2C2C2E]">
+                {org.recentApprovals.map((a) => (
+                  <div
+                    key={a.id}
+                    className="px-5 py-3 flex items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                        {a.requester?.email || 'Unknown user'}
+                      </p>
+                      <p className="text-[11px] text-[#86868B] mt-0.5 truncate">
+                        {a.reason || a.type}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-3 flex-shrink-0">
+                      <SuperAdminBadge tone={statusTone(a.status)}>
+                        {a.status}
+                      </SuperAdminBadge>
+                      <span className="text-[11px] text-[#86868B] font-number">
+                        {formatDateTime(a.createdAt)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </SuperAdminCard>
         </div>
       )}
 
       {activeTab === 'subscription' && (
         <div className="space-y-6">
-          {/* Billing Integration Required notice */}
-          <div className="premium-card p-5 border border-amber-200 dark:border-amber-800/60 bg-amber-50/60 dark:bg-amber-950/10">
-            <div className="flex items-start gap-3">
-              <div className="w-8 h-8 rounded-full bg-amber-100 dark:bg-amber-900/40 flex items-center justify-center flex-shrink-0 mt-0.5">
-                <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <SuperAdminCard className="p-4 space-y-1.5">
+              <span className="text-[11px] text-[#86868B]">Current Plan</span>
+              <div className="flex items-center gap-2">
+                <span className="text-xl font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                  {sub?.plan || 'FREE'}
+                </span>
+                {sub?.billingCycle && sub.plan !== 'FREE' && (
+                  <SuperAdminBadge tone="blue">{sub.billingCycle}</SuperAdminBadge>
+                )}
               </div>
+              <p className="text-[11px] text-[#86868B]">
+                {sub ? `${sub.currency} ${formatInr(sub.totalAmount)}/cycle` : 'No paid subscription row'}
+              </p>
+            </SuperAdminCard>
+
+            <SuperAdminCard className="p-4 space-y-1.5">
+              <span className="text-[11px] text-[#86868B]">Billing Status</span>
               <div>
-                <p className="text-xs font-bold text-amber-800 dark:text-amber-300 mb-1">
-                  💳 Billing Integration Required
-                </p>
-                <p className="text-[11px] text-amber-700 dark:text-amber-400 leading-relaxed">
-                  Subscription plan, billing status, renewal date, and payment history for this organisation
-                  will appear here once the payment gateway and subscription infrastructure are connected.
-                  This section is fully structured and ready to receive billing data.
-                </p>
+                <SuperAdminBadge tone={statusTone(sub?.status || 'FREE')}>
+                  {sub?.status || 'FREE'}
+                </SuperAdminBadge>
               </div>
-            </div>
+              <p className="text-[11px] text-[#86868B]">
+                {sub?.failureCount
+                  ? `${sub.failureCount} failures: ${sub.lastFailureReason || ''}`
+                  : 'Zero renewal failures'}
+              </p>
+            </SuperAdminCard>
+
+            <SuperAdminCard className="p-4 space-y-1.5">
+              <span className="text-[11px] text-[#86868B]">Compliance State</span>
+              <div>
+                <SuperAdminBadge tone={statusTone(sub?.complianceState || 'COMPLIANT')}>
+                  {sub?.complianceState || 'COMPLIANT'}
+                </SuperAdminBadge>
+              </div>
+              <p className="text-[11px] text-[#86868B] truncate">
+                {sub?.selectedPlatforms?.length
+                  ? `Platforms: ${sub.selectedPlatforms.join(', ')}`
+                  : 'All eligible platforms'}
+              </p>
+            </SuperAdminCard>
+
+            <SuperAdminCard className="p-4 space-y-1.5">
+              <span className="text-[11px] text-[#86868B] flex items-center gap-1">
+                <Clock className="w-3 h-3" /> Period End / Renewal
+              </span>
+              <div className="text-sm font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] font-number">
+                {sub?.currentPeriodEnd ? formatDateTime(sub.currentPeriodEnd) : '—'}
+              </div>
+              {sub?.cancelledAt && (
+                <p className="text-[11px] text-[#FF9500]">
+                  Cancelled {formatDate(sub.cancelledAt)}
+                </p>
+              )}
+            </SuperAdminCard>
           </div>
 
-          {/* Subscription KPI placeholders */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-            {[
-              { label: 'Current Plan', icon: CreditCard },
-              { label: 'Billing Status', icon: CheckCircle },
-              { label: 'Next Renewal', icon: Clock },
-            ].map((item) => {
-              const Icon = item.icon;
-              return (
-                <div key={item.label} className="premium-card p-5 flex flex-col items-center justify-center text-center space-y-2 min-h-[100px] border-dashed border-2 border-zinc-200 dark:border-zinc-700/60">
-                  <Icon className="w-4 h-4 text-zinc-400" />
-                  <p className="text-xs font-bold text-premium-main">{item.label}</p>
-                  <span className="text-[9px] font-bold uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800">
-                    Billing Required
-                  </span>
-                </div>
-              );
-            })}
-          </div>
+          <SuperAdminCard className="overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-[#E5E5EA] dark:border-[#2C2C2E]">
+              <h2 className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                HDFC Payment History ({sub?.payments?.length ?? 0})
+              </h2>
+            </div>
+            {!sub?.payments?.length ? (
+              <SuperAdminEmptyBlock
+                title="No payments recorded for this organization"
+                description="Organization has not initiated any HDFC SmartGateway checkout transactions."
+                icon={CreditCard}
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="min-w-full divide-y divide-[#E5E5EA] dark:divide-[#2C2C2E]">
+                  <thead className="bg-[#F5F5F7]/70 dark:bg-[#2C2C2E]/50">
+                    <tr>
+                      {[
+                        'Order ID',
+                        'Type',
+                        'Amount',
+                        'Seats',
+                        'Status',
+                        'Failure / Refund',
+                        'Processed',
+                      ].map((h, i) => (
+                        <th
+                          key={h}
+                          className={`px-5 py-3 text-[11px] font-semibold text-[#86868B] uppercase tracking-wider ${
+                            i === 6 ? 'text-right' : 'text-left'
+                          }`}
+                        >
+                          {h}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E5E5EA] dark:divide-[#2C2C2E]">
+                    {sub.payments.map((p) => (
+                      <tr key={p.id}>
+                        <td className="px-5 py-3.5 text-xs font-mono text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          {p.hdfcOrderId}
+                        </td>
+                        <td className="px-5 py-3.5 text-xs text-[#86868B]">
+                          {p.type}
+                        </td>
+                        <td className="px-5 py-3.5 text-xs font-semibold font-number text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          {formatInr(p.amount)}
+                        </td>
+                        <td className="px-5 py-3.5 text-xs font-number text-[#86868B]">
+                          {p.seatsAtCharge}
+                        </td>
+                        <td className="px-5 py-3.5 text-xs">
+                          <SuperAdminBadge tone={statusTone(p.status)}>
+                            {p.status}
+                          </SuperAdminBadge>
+                        </td>
+                        <td className="px-5 py-3.5 text-xs text-[#86868B]">
+                          {p.refundedAmount
+                            ? `Refunded ${formatInr(p.refundedAmount)}`
+                            : p.failureReason || '—'}
+                        </td>
+                        <td className="px-5 py-3.5 text-xs text-[#86868B] text-right font-number">
+                          {formatDateTime(p.processedAt || p.createdAt)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </SuperAdminCard>
         </div>
       )}
     </div>

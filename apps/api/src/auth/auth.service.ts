@@ -378,7 +378,7 @@ export class AuthService {
     );
     // Fetch the user's first/default organization
     const firstMembership = await this.prisma.organizationMember.findFirst({
-      where: { userId: oldTokenRecord.user.id },
+      where: { userId: oldTokenRecord.user.id, removedAt: null },
       include: { organization: true },
       orderBy: { joinedAt: 'asc' },
     });
@@ -390,6 +390,7 @@ export class AuthService {
         id: oldTokenRecord.user.id,
         email: oldTokenRecord.user.email,
         fullName: oldTokenRecord.user.fullName,
+        isSuperAdmin: oldTokenRecord.user.isSuperAdmin ?? false,
       },
       organization: firstMembership
         ? { ...firstMembership.organization, role: firstMembership.role }

@@ -342,5 +342,42 @@ describe('Multi-org invite resolution & approval notifications', () => {
         }),
       );
     });
+
+    it('includes invite URL, interactive guide link, and PDF user guide link in invitation emails', async () => {
+      mockPrisma.organization.findUnique.mockResolvedValue({
+        name: 'Acme Corp',
+      });
+      mockPrisma.user.findUnique.mockResolvedValue({
+        fullName: 'Owner Admin',
+        email: 'owner@acme.com',
+      });
+
+      await listener.handleMemberInvited({
+        organizationId: 'org-1',
+        email: 'teammate@acme.com',
+        inviterId: 'owner-1',
+        rawToken: 'tok-invite-123456',
+      });
+
+      expect(mockMailer.send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: 'teammate@acme.com',
+          subject: 'You have been invited to join Acme Corp on WITHUS',
+          html: expect.stringContaining(
+            'https://app.withus.test/guide?role=collaborator',
+          ),
+          text: expect.stringContaining(
+            'https://app.withus.test/downloads/WITHUS-User-Guide.pdf',
+          ),
+        }),
+      );
+      const sentPayload = mockMailer.send.mock.calls[0][0];
+      expect(sentPayload.html).toContain(
+        'https://app.withus.test/invite/tok-invite-123456',
+      );
+      expect(sentPayload.html).toContain(
+        'https://app.withus.test/downloads/WITHUS-User-Guide.pdf',
+      );
+    });
   });
 });

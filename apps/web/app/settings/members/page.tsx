@@ -43,9 +43,11 @@ import {
   Search,
   UserX,
   X,
+  BookOpen,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { hasPermission } from '../../../lib/auth/permissions';
 
 const roleIcons: Record<string, React.ReactNode> = {
@@ -281,6 +283,13 @@ export default function MembersPage() {
                 {isInviting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Send Invite'}
               </button>
             </form>
+            <p className="mt-2.5 text-[11px] text-[#86868B] dark:text-[#8E8E93] flex flex-wrap items-center gap-1.5">
+              <BookOpen className="w-3.5 h-3.5 text-[#0071E3] flex-shrink-0" />
+              <span>Invite emails automatically include quick-start steps and a link to the WITHUS Onboarding User Guide.</span>
+              <Link href="/guide?role=collaborator" className="text-[#0071E3] font-medium hover:underline">
+                Preview Guide
+              </Link>
+            </p>
 
             {inviteToken && (
               <div className="mt-5 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-900 dark:text-amber-200 relative transition-all">

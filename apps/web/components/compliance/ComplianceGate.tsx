@@ -55,9 +55,13 @@ export default function ComplianceGate() {
   }, [organization?.id, user, isLoading]);
 
   // Exempt pages — these are always accessible regardless of compliance state.
-  // /pricing   → escape route to upgrade
+  // /pricing          → escape route to upgrade
   // /settings/members → owner manages cleanup here; detailed banner already shown
-  const isExemptPage = pathname === "/pricing" || pathname === "/settings/members";
+  // /superadmin       → platform admin portal must never be blocked by org billing gates
+  const isExemptPage =
+    pathname === "/pricing" ||
+    pathname === "/settings/members" ||
+    pathname.startsWith("/superadmin");
 
   // ── Member-over-limit blocking gate ─────────────────────────────────────────
   // Shown before the platform-selection gate so a downgraded org with BOTH issues

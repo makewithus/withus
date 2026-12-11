@@ -1,414 +1,574 @@
 'use client';
 
-import React, { useEffect, useState, useCallback } from 'react';
-import { useSearchParams } from 'next/navigation';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { superAdminApi } from '../../../lib/api/superadmin';
-import { HeartPulse, Database, Cpu, RefreshCw, CheckCircle2, AlertTriangle, XCircle, Clock, AlertCircle } from 'lucide-react';
-import { formatDate } from '../../../lib/formatters';
+import { formatDateTime } from '../../../lib/formatters';
+import {
+  SuperAdminPageHeader,
+  SuperAdminCard,
+  SuperAdminKpiCard,
+  SuperAdminBadge,
+  SuperAdminRefreshButton,
+  SuperAdminErrorBanner,
+  SuperAdminLoadingBlock,
+  SuperAdminEmptyBlock,
+  SuperAdminPagination,
+  getErrorMessage,
+} from '../../../components/super-admin/SuperAdminUi';
+import {
+  HeartPulse,
+  Database,
+  Cpu,
+  CheckCircle2,
+  AlertTriangle,
+  XCircle,
+  Clock,
+  Server,
+  Plug2,
+  ExternalLink,
+} from 'lucide-react';
 
-type HealthStatus = 'operational' | 'degraded' | 'down' | 'unknown';
+type TabKey = 'overview' | 'integrations' | 'server' | 'errors';
 
-function StatusIcon({ status }: { status: HealthStatus }) {
-  if (status === 'operational') return <CheckCircle2 className="w-4 h-4 text-emerald-500" />;
-  if (status === 'degraded') return <AlertTriangle className="w-4 h-4 text-amber-500" />;
-  if (status === 'down') return <XCircle className="w-4 h-4 text-red-500" />;
-  return <Clock className="w-4 h-4 text-zinc-400" />;
+const TABS: { key: TabKey; label: string; href: string }[] = [
+  { key: 'overview', label: 'Overview', href: '/superadmin/health' },
+  {
+    key: 'integrations',
+    label: 'Integrations',
+    href: '/superadmin/health?tab=integrations',
+  },
+  {
+    key: 'server',
+    label: 'Server & Runtime',
+    href: '/superadmin/health?tab=server',
+  },
+  {
+    key: 'errors',
+    label: 'Error Events',
+    href: '/superadmin/health?tab=errors',
+  },
+];
+
+function statusTone(status: string): 'green' | 'amber' | 'red' | 'neutral' {
+  if (status === 'operational' || status === 'ACTIVE') return 'green';
+  if (status === 'degraded') return 'amber';
+  if (status === 'down' || status === 'ERROR') return 'red';
+  return 'neutral';
 }
 
-function StatusBadge({ status }: { status: HealthStatus | string }) {
-  const map: Record<string, string> = {
-    operational: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400',
-    degraded: 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-400',
-    down: 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-400',
-    ACTIVE: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400',
-    ERROR: 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-400',
-    DISCONNECTED: 'bg-zinc-200 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400',
+function StatusIcon({ status }: { status: string }) {
+  if (status === 'operational' || status === 'ACTIVE') {
+    return <CheckCircle2 className="w-4 h-4 text-[#34C759]" />;
+  }
+  if (status === 'degraded') {
+    return <AlertTriangle className="w-4 h-4 text-[#FF9500]" />;
+  }
+  if (status === 'down' || status === 'ERROR') {
+    return <XCircle className="w-4 h-4 text-[#FF3B30]" />;
+  }
+  return <Clock className="w-4 h-4 text-[#86868B]" />;
+}
+
+function formatUptime(seconds: number): string {
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  if (days > 0) return `${days}d ${hours}h`;
+  if (hours > 0) return `${hours}h ${mins}m`;
+  return `${mins}m`;
+}
+
+interface HealthIntegrationRow {
+  provider: string;
+  status: string;
+  count: number;
+}
+
+interface HealthResponse {
+  api: { status: string; uptimeSeconds: number; nodeVersion: string };
+  database: { status: string; latencyMs: number };
+  redis: { configured: boolean; status: string; latencyMs: number | null };
+  memory: {
+    heapUsedMb: number;
+    heapTotalMb: number;
+    rssMb: number;
+    heapThresholdMb: number;
+    status: string;
   };
-  const cls = map[status] || 'bg-zinc-200 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400';
-  return (
-    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide ${cls}`}>
-      {status.replace('_', ' ')}
-    </span>
-  );
+  integrations: HealthIntegrationRow[];
+  errors: {
+    auditFailuresLastHour: number;
+    revokeFailedSessions: number;
+    failedPayments24h: number;
+    errorConnections: number;
+  };
 }
 
-function ComingSoonCard({ title, description }: { title: string; description: string }) {
-  return (
-    <div className="premium-card p-5 flex flex-col items-center justify-center text-center space-y-2 min-h-[120px] border-dashed border-2 border-zinc-200 dark:border-zinc-700/60">
-      <div className="w-8 h-8 rounded-full bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center">
-        <Clock className="w-4 h-4 text-zinc-400" />
-      </div>
-      <div>
-        <p className="text-xs font-bold text-premium-main">{title}</p>
-        <p className="text-[10px] text-premium-muted mt-0.5 leading-relaxed max-w-xs">{description}</p>
-      </div>
-      <span className="text-[9px] font-bold uppercase tracking-widest px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800">
-        Monitoring Required
-      </span>
-    </div>
-  );
+interface HealthAuditEventRow {
+  id: string;
+  action: string;
+  resourceType?: string | null;
+  createdAt: string;
+  actor?: { email?: string } | null;
+  organization?: { name?: string } | null;
 }
 
-export default function SystemHealthPage() {
+interface HealthErrorsResponse {
+  data: HealthAuditEventRow[];
+  total: number;
+  page: number;
+  totalPages: number;
+}
+
+function HealthContent() {
   const searchParams = useSearchParams();
-  const tabParam = searchParams?.get('tab');
+  const router = useRouter();
+  const rawTab = searchParams?.get('tab');
+  const activeTab: TabKey =
+    rawTab === 'integrations' || rawTab === 'server' || rawTab === 'errors'
+      ? rawTab
+      : 'overview';
 
-  const [data, setData] = useState<any>(null);
+  const [data, setData] = useState<HealthResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [lastRefresh, setLastRefresh] = useState<Date | null>(null);
-  const [errorEvents, setErrorEvents] = useState<any[]>([]);
-  const [errorsLoading, setErrorsLoading] = useState(false);
 
-  const fetchData = useCallback(async () => {
+  const [errorsData, setErrorsData] = useState<HealthErrorsResponse | null>(null);
+  const [errorsLoading, setErrorsLoading] = useState(false);
+  const [errorsError, setErrorsError] = useState<string | null>(null);
+  const [errorsPage, setErrorsPage] = useState(1);
+
+  const fetchHealth = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
       const res = await superAdminApi.getSystemHealth();
       setData(res.data);
       setLastRefresh(new Date());
-    } catch (e: any) {
-      setError(e?.message || 'Failed to load health data');
+    } catch (e: unknown) {
+      setError(getErrorMessage(e, 'Failed to load system health telemetry.'));
     } finally {
       setLoading(false);
     }
   }, []);
 
+  const fetchErrorEvents = useCallback(async () => {
+    try {
+      setErrorsLoading(true);
+      setErrorsError(null);
+      const res = await superAdminApi.getGlobalAudit({
+        page: errorsPage,
+        limit: 15,
+        tab: 'security',
+      });
+      setErrorsData(res.data);
+    } catch (e: unknown) {
+      setErrorsError(getErrorMessage(e, 'Failed to load security & error events.'));
+    } finally {
+      setErrorsLoading(false);
+    }
+  }, [errorsPage]);
+
   useEffect(() => {
-    fetchData();
-    // Auto-refresh every 30 seconds
-    const interval = setInterval(fetchData, 30_000);
+    fetchHealth();
+    const interval = setInterval(fetchHealth, 30_000);
     return () => clearInterval(interval);
-  }, [fetchData]);
+  }, [fetchHealth]);
 
-  const apiStatus: HealthStatus = data?.api?.status || 'unknown';
-  const dbStatus: HealthStatus = data?.database?.status || 'unknown';
-  const dbLatency: number = data?.database?.latencyMs || 0;
-  const integrations: any[] = data?.integrations || [];
-  const errorEventsLastHour: number = data?.errorEventsLastHour || 0;
+  useEffect(() => {
+    if (activeTab === 'errors') {
+      fetchErrorEvents();
+    }
+  }, [activeTab, fetchErrorEvents]);
 
-  // Group integration statuses
+  const integrations = data?.integrations || [];
   const integrationMap = new Map<string, Record<string, number>>();
   for (const row of integrations) {
     if (!integrationMap.has(row.provider)) integrationMap.set(row.provider, {});
     integrationMap.get(row.provider)![row.status] = row.count;
   }
 
-  // Load error events when errors tab is active
-  useEffect(() => {
-    if (tabParam !== 'errors') return;
-    setErrorsLoading(true);
-    superAdminApi.getGlobalAudit({ page: 1, limit: 100 })
-      .then((res) => {
-        const all = res.data?.data || [];
-        const errors = all.filter((e: any) =>
-          e.action?.includes('fail') ||
-          e.action?.includes('error') ||
-          e.action?.includes('denied') ||
-          e.action?.includes('revoked') ||
-          e.action?.includes('unauthorized') ||
-          e.action?.includes('revoke_failed') ||
-          e.action === 'integration.error'
-        );
-        setErrorEvents(errors);
-      })
-      .finally(() => setErrorsLoading(false));
-  }, [tabParam]);
+  const heapPct = data?.memory
+    ? Math.min(
+        100,
+        Math.round((data.memory.heapUsedMb / data.memory.heapThresholdMb) * 100),
+      )
+    : 0;
 
-  const [errorsPage, setErrorsPage] = useState(1);
-
-  // ── Errors tab early return ───────────────────────────────────────────────
-  if (tabParam === 'errors') {
-    const LIMIT = 10;
-    const totalErrorPages = Math.max(1, Math.ceil(errorEvents.length / LIMIT));
-    const paginatedErrors = errorEvents.slice((errorsPage - 1) * LIMIT, errorsPage * LIMIT);
-
-    return (
-      <div className="space-y-6">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-base font-bold text-premium-main flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-500" /> Error Events
-            </h2>
-            <p className="text-[11px] text-premium-muted mt-0.5">
-              Recent error and failure events from the platform audit log (last 100 entries).
-            </p>
+  return (
+    <div className="max-w-7xl mx-auto space-y-6">
+      <SuperAdminPageHeader
+        eyebrow="RUNTIME & INFRASTRUCTURE"
+        title="System Health"
+        description={
+          lastRefresh
+            ? `Real-time API, PostgreSQL, Redis, and integration probes · Last updated ${lastRefresh.toLocaleTimeString()}`
+            : 'Real-time API, PostgreSQL, Redis, and integration probes'
+        }
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1 p-1 bg-white dark:bg-[#1C1C1E] border border-[#E5E5EA] dark:border-[#2C2C2E] rounded-lg shadow-sm">
+              {TABS.map((t) => (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => {
+                    if (t.key === 'errors') setErrorsPage(1);
+                    router.push(t.href);
+                  }}
+                  className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
+                    activeTab === t.key
+                      ? 'bg-[#0071E3] text-white shadow-sm'
+                      : 'text-[#86868B] hover:text-[#1D1D1F] dark:hover:text-[#F5F5F7]'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            <SuperAdminRefreshButton
+              loading={activeTab === 'errors' ? errorsLoading : loading}
+              onClick={activeTab === 'errors' ? fetchErrorEvents : fetchHealth}
+              label="Refresh Now"
+            />
           </div>
-          <span className="text-xs font-semibold text-slate-600 dark:text-slate-400 font-number bg-slate-100 dark:bg-zinc-800 px-3 py-1 rounded border border-slate-200 dark:border-zinc-700">
-            Total {errorEvents.length} error events
-          </span>
+        }
+      />
+
+      {error && <SuperAdminErrorBanner message={error} onRetry={fetchHealth} />}
+
+      {activeTab === 'errors' ? (
+        <div className="space-y-4">
+          {data?.errors && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <SuperAdminKpiCard
+                icon={AlertTriangle}
+                label="Audit Failures (1h)"
+                value={data.errors.auditFailuresLastHour}
+                sub="integration.access_failed, payment review, abandoned"
+                tone={data.errors.auditFailuresLastHour > 0 ? 'red' : 'green'}
+              />
+              <SuperAdminKpiCard
+                icon={XCircle}
+                label="Session Revoke Failed"
+                value={data.errors.revokeFailedSessions}
+                sub="Delegated sessions awaiting retry"
+                tone={data.errors.revokeFailedSessions > 0 ? 'red' : 'green'}
+              />
+              <SuperAdminKpiCard
+                icon={AlertTriangle}
+                label="Failed Payments (24h)"
+                value={data.errors.failedPayments24h}
+                sub="HDFC Payment rows marked FAILED"
+                tone={data.errors.failedPayments24h > 0 ? 'amber' : 'green'}
+              />
+              <SuperAdminKpiCard
+                icon={Plug2}
+                label="Connections in Error"
+                value={data.errors.errorConnections}
+                sub="Native integrations reporting ERROR"
+                tone={data.errors.errorConnections > 0 ? 'red' : 'green'}
+              />
+            </div>
+          )}
+
+          {errorsError && (
+            <SuperAdminErrorBanner
+              message={errorsError}
+              onRetry={fetchErrorEvents}
+            />
+          )}
+
+          <SuperAdminCard className="overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-[#E5E5EA] dark:border-[#2C2C2E] flex items-center justify-between">
+              <h2 className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                Security, Access-Denied & Failure Audit Events
+              </h2>
+              <span className="text-xs text-[#86868B] font-number">
+                {errorsData?.total ?? 0} total events
+              </span>
+            </div>
+
+            {errorsLoading && !errorsData ? (
+              <SuperAdminLoadingBlock label="Loading error events..." />
+            ) : !errorsData?.data?.length ? (
+              <SuperAdminEmptyBlock
+                title="No security or error audit events found"
+                description="No failed integrations, payment reviews, or access revocations recorded."
+                icon={CheckCircle2}
+              />
+            ) : (
+              <>
+                <div className="overflow-x-auto">
+                  <table className="min-w-full divide-y divide-[#E5E5EA] dark:divide-[#2C2C2E]">
+                    <thead className="bg-[#F5F5F7]/70 dark:bg-[#2C2C2E]/50">
+                      <tr>
+                        {[
+                          'Action',
+                          'Actor',
+                          'Organization',
+                          'Resource',
+                          'Timestamp',
+                        ].map((h, i) => (
+                          <th
+                            key={h}
+                            className={`px-5 py-3 text-[11px] font-semibold text-[#86868B] uppercase tracking-wider ${
+                              i === 4 ? 'text-right' : 'text-left'
+                            }`}
+                          >
+                            {h}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E5E5EA] dark:divide-[#2C2C2E]">
+                      {errorsData.data.map((e) => (
+                        <tr
+                          key={e.id}
+                          className="hover:bg-[#F5F5F7]/60 dark:hover:bg-[#2C2C2E]/40 transition-colors"
+                        >
+                          <td className="px-5 py-3.5 whitespace-nowrap text-xs font-mono font-semibold text-[#FF3B30]">
+                            {e.action}
+                          </td>
+                          <td className="px-5 py-3.5 whitespace-nowrap text-xs font-mono text-[#1D1D1F] dark:text-[#F5F5F7]">
+                            {e.actor?.email || 'System'}
+                          </td>
+                          <td className="px-5 py-3.5 whitespace-nowrap text-xs text-[#86868B]">
+                            {e.organization?.name || '—'}
+                          </td>
+                          <td className="px-5 py-3.5 whitespace-nowrap text-xs text-[#86868B]">
+                            {e.resourceType || '—'}
+                          </td>
+                          <td className="px-5 py-3.5 whitespace-nowrap text-xs text-[#86868B] text-right font-number">
+                            {formatDateTime(e.createdAt)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <SuperAdminPagination
+                  page={errorsData.page}
+                  totalPages={errorsData.totalPages}
+                  totalItems={errorsData.total}
+                  itemLabel="events"
+                  onPageChange={setErrorsPage}
+                />
+              </>
+            )}
+          </SuperAdminCard>
         </div>
-        <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-lg overflow-hidden shadow-sm">
-          {errorsLoading ? (
-            <div className="px-5 py-12 text-center">
-              <RefreshCw className="w-5 h-5 mx-auto mb-2 animate-spin text-slate-400" />
-              <p className="text-xs text-slate-500">Loading error events...</p>
+      ) : loading && !data ? (
+        <SuperAdminLoadingBlock label="Checking runtime services..." />
+      ) : !data ? null : (
+        <div className="space-y-6">
+          {/* Core Services / Server Runtime */}
+          {(activeTab === 'overview' || activeTab === 'server') && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <SuperAdminCard className="p-5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-[#86868B]">
+                      API Process
+                    </span>
+                    <HeartPulse className="w-4 h-4 text-[#0071E3]" />
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <StatusIcon status={data.api?.status} />
+                      <span className="text-sm font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] capitalize">
+                        {data.api?.status}
+                      </span>
+                    </div>
+                    <SuperAdminBadge tone="green">
+                      Up {formatUptime(data.api?.uptimeSeconds ?? 0)}
+                    </SuperAdminBadge>
+                  </div>
+                  <p className="text-[11px] font-mono text-[#86868B]">
+                    Node {data.api?.nodeVersion}
+                  </p>
+                </SuperAdminCard>
+
+                <SuperAdminCard className="p-5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-[#86868B]">
+                      PostgreSQL (Prisma)
+                    </span>
+                    <Database className="w-4 h-4 text-[#0071E3]" />
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <StatusIcon status={data.database?.status} />
+                      <span className="text-sm font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] capitalize">
+                        {data.database?.status}
+                      </span>
+                    </div>
+                    <SuperAdminBadge tone={statusTone(data.database?.status)}>
+                      {data.database?.latencyMs ?? 0}ms
+                    </SuperAdminBadge>
+                  </div>
+                  <p className="text-[11px] text-[#86868B]">
+                    Live SELECT 1 roundtrip
+                  </p>
+                </SuperAdminCard>
+
+                <SuperAdminCard className="p-5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-[#86868B]">
+                      Redis Store
+                    </span>
+                    <Server className="w-4 h-4 text-[#0071E3]" />
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <StatusIcon status={data.redis?.status} />
+                      <span className="text-sm font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                        {data.redis?.configured
+                          ? data.redis?.status
+                          : 'In-Memory'}
+                      </span>
+                    </div>
+                    <SuperAdminBadge tone={statusTone(data.redis?.status)}>
+                      {data.redis?.latencyMs !== null &&
+                      data.redis?.latencyMs !== undefined
+                        ? `${data.redis.latencyMs}ms`
+                        : 'Optional'}
+                    </SuperAdminBadge>
+                  </div>
+                  <p className="text-[11px] text-[#86868B]">
+                    {data.redis?.configured
+                      ? 'Shared Throttler & Rate Limit Redis'
+                      : 'REDIS_URL unset — local memory mode'}
+                  </p>
+                </SuperAdminCard>
+
+                <SuperAdminCard className="p-5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-[#86868B]">
+                      Heap Memory Usage
+                    </span>
+                    <Cpu className="w-4 h-4 text-[#0071E3]" />
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] font-number">
+                      {data.memory?.heapUsedMb ?? 0} / {data.memory?.heapThresholdMb ?? 150} MB
+                    </span>
+                    <SuperAdminBadge tone={statusTone(data.memory?.status)}>
+                      {data.memory?.status}
+                    </SuperAdminBadge>
+                  </div>
+                  <div className="w-full h-1.5 bg-[#F5F5F7] dark:bg-[#2C2C2E] rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${
+                        heapPct > 90 ? 'bg-[#FF3B30]' : 'bg-[#34C759]'
+                      }`}
+                      style={{ width: `${heapPct}%` }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-[#86868B] font-number">
+                    RSS: {data.memory?.rssMb ?? 0} MB · Heap Total:{' '}
+                    {data.memory?.heapTotalMb ?? 0} MB
+                  </p>
+                </SuperAdminCard>
+              </div>
             </div>
-          ) : errorEvents.length === 0 ? (
-            <div className="px-5 py-12 text-center">
-              <CheckCircle2 className="w-6 h-6 mx-auto mb-2 text-emerald-500" />
-              <p className="text-xs font-semibold text-slate-500">No error events found in recent audit log.</p>
-            </div>
-          ) : (
-            <>
+          )}
+
+          {/* Integration Status */}
+          {(activeTab === 'overview' || activeTab === 'integrations') && (
+            <SuperAdminCard className="overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-[#E5E5EA] dark:border-[#2C2C2E] flex items-center justify-between">
+                <h2 className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                  Native Integration Health (OAuth / API Providers)
+                </h2>
+                <div className="flex flex-wrap gap-3 text-[11px]">
+                  {[
+                    { name: 'GitHub', url: 'https://www.githubstatus.com' },
+                    { name: 'Vercel', url: 'https://www.vercel-status.com' },
+                    { name: 'Google', url: 'https://www.google.com/appsstatus' },
+                  ].map((s) => (
+                    <a
+                      key={s.name}
+                      href={s.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[#0071E3] hover:underline font-medium"
+                    >
+                      {s.name} Status <ExternalLink className="w-3 h-3" />
+                    </a>
+                  ))}
+                </div>
+              </div>
               <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-slate-200 dark:divide-zinc-800">
-                  <thead className="bg-slate-50 dark:bg-zinc-800/50">
+                <table className="min-w-full divide-y divide-[#E5E5EA] dark:divide-[#2C2C2E]">
+                  <thead className="bg-[#F5F5F7]/70 dark:bg-[#2C2C2E]/50">
                     <tr>
-                      {['Action', 'Actor', 'Organisation', 'Resource', 'Timestamp'].map((h, i) => (
-                        <th key={h} scope="col" className={`px-5 py-3 text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider ${i === 4 ? 'text-right' : 'text-left'}`}>{h}</th>
+                      {[
+                        'Provider',
+                        'Active',
+                        'Error',
+                        'Disconnected',
+                        'Overall Status',
+                      ].map((h) => (
+                        <th
+                          key={h}
+                          className="px-5 py-3 text-left text-[11px] font-semibold text-[#86868B] uppercase tracking-wider"
+                        >
+                          {h}
+                        </th>
                       ))}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-zinc-800 bg-white dark:bg-zinc-900">
-                    {paginatedErrors.map((e: any) => (
-                      <tr key={e.id} className="hover:bg-slate-50/60 dark:hover:bg-zinc-800/40 transition-colors">
-                        <td className="px-5 py-3.5 whitespace-nowrap text-xs font-mono font-bold text-rose-700 dark:text-rose-400">{e.action}</td>
-                        <td className="px-5 py-3.5 whitespace-nowrap text-xs font-mono text-slate-800 dark:text-slate-200">
-                          {e.actor?.email ?? <span className="text-slate-400">System</span>}
-                        </td>
-                        <td className="px-5 py-3.5 whitespace-nowrap text-xs text-slate-700 dark:text-slate-300">
-                          {e.organization?.name ?? <span className="text-slate-400">—</span>}
-                        </td>
-                        <td className="px-5 py-3.5 whitespace-nowrap text-xs text-slate-700 dark:text-slate-300">
-                          {e.resourceType ?? <span className="text-slate-400">—</span>}
-                        </td>
-                        <td className="px-5 py-3.5 whitespace-nowrap text-xs text-slate-800 dark:text-slate-200 text-right font-number">{formatDate(e.createdAt)}</td>
-                      </tr>
-                    ))}
+                  <tbody className="divide-y divide-[#E5E5EA] dark:divide-[#2C2C2E]">
+                    {['VERCEL', 'GITHUB', 'GODADDY', 'GMAIL'].map((provider) => {
+                      const stats = integrationMap.get(provider) || {};
+                      const active = stats['ACTIVE'] || 0;
+                      const failed = stats['ERROR'] || 0;
+                      const disconnected = stats['DISCONNECTED'] || 0;
+                      const overall =
+                        failed > 0 ? 'ERROR' : active > 0 ? 'ACTIVE' : 'DISCONNECTED';
+                      return (
+                        <tr
+                          key={provider}
+                          className="hover:bg-[#F5F5F7]/60 dark:hover:bg-[#2C2C2E]/40 transition-colors"
+                        >
+                          <td className="px-5 py-3.5 text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                            {provider}
+                          </td>
+                          <td className="px-5 py-3.5 text-xs font-semibold text-[#34C759] font-number">
+                            {active}
+                          </td>
+                          <td className="px-5 py-3.5 text-xs font-semibold text-[#FF3B30] font-number">
+                            {failed}
+                          </td>
+                          <td className="px-5 py-3.5 text-xs text-[#86868B] font-number">
+                            {disconnected}
+                          </td>
+                          <td className="px-5 py-3.5 text-xs">
+                            <SuperAdminBadge tone={statusTone(overall)}>
+                              {overall}
+                            </SuperAdminBadge>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
-              {/* Pagination Controls */}
-              <div className="px-5 py-3 border-t border-slate-200 dark:border-zinc-800 flex items-center justify-between bg-slate-50/50 dark:bg-zinc-800/30">
-                <p className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                  Page <span className="font-bold text-slate-900 dark:text-slate-100 font-number">{errorsPage}</span> of{' '}
-                  <span className="font-bold text-slate-900 dark:text-slate-100 font-number">{totalErrorPages}</span>
-                </p>
-                <div className="flex gap-2">
-                  <button
-                    disabled={errorsPage <= 1}
-                    onClick={() => setErrorsPage(p => Math.max(1, p - 1))}
-                    className="px-3 py-1 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-zinc-800 border border-slate-300 dark:border-zinc-700 rounded hover:bg-slate-50 dark:hover:bg-zinc-700 disabled:opacity-40 transition-colors"
-                  >
-                    Previous
-                  </button>
-                  <button
-                    disabled={errorsPage >= totalErrorPages}
-                    onClick={() => setErrorsPage(p => Math.min(totalErrorPages, p + 1))}
-                    className="px-3 py-1 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-zinc-800 border border-slate-300 dark:border-zinc-700 rounded hover:bg-slate-50 dark:hover:bg-zinc-700 disabled:opacity-40 transition-colors"
-                  >
-                    Next
-                  </button>
-                </div>
-              </div>
-            </>
+            </SuperAdminCard>
           )}
         </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-8">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-base font-bold text-premium-main flex items-center gap-2">
-            <HeartPulse className="w-4 h-4" /> System Health
-          </h2>
-          <p className="text-[11px] text-premium-muted mt-0.5">
-            Real-time platform status. Auto-refreshes every 30 seconds.
-            {lastRefresh && (
-              <span className="ml-2 text-zinc-400">Last updated: {lastRefresh.toLocaleTimeString()}</span>
-            )}
-          </p>
-        </div>
-        <button
-          onClick={fetchData}
-          disabled={loading}
-          className="flex items-center gap-1.5 premium-button-secondary py-1.5 px-3 text-xs font-semibold"
-        >
-          <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
-          Refresh Now
-        </button>
-      </div>
-
-      {error && (
-        <div className="premium-card p-4 bg-red-50 dark:bg-red-950/20 border-red-200 dark:border-red-900 text-red-700 dark:text-red-400 text-xs font-medium flex items-center gap-2">
-          <AlertTriangle className="w-3.5 h-3.5" /> {error}
-        </div>
       )}
-
-      {/* Core Services */}
-      <div>
-        <p className="text-[10px] font-bold uppercase tracking-widest text-premium-muted mb-4">Core Services</p>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {/* API */}
-          <div className="premium-card p-5 space-y-3">
-            <div className="flex items-center gap-2">
-              <HeartPulse className="w-4 h-4 text-zinc-400" />
-              <p className="text-[10px] font-bold uppercase tracking-wider text-premium-muted">API Server</p>
-            </div>
-            {loading ? (
-              <div className="h-10 animate-pulse bg-zinc-100 dark:bg-zinc-800 rounded" />
-            ) : (
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <StatusIcon status={apiStatus} />
-                  <span className="text-xs font-semibold text-premium-main capitalize">{apiStatus}</span>
-                </div>
-                <StatusBadge status={apiStatus} />
-              </div>
-            )}
-          </div>
-
-          {/* Database */}
-          <div className="premium-card p-5 space-y-3">
-            <div className="flex items-center gap-2">
-              <Database className="w-4 h-4 text-zinc-400" />
-              <p className="text-[10px] font-bold uppercase tracking-wider text-premium-muted">Database</p>
-            </div>
-            {loading ? (
-              <div className="h-10 animate-pulse bg-zinc-100 dark:bg-zinc-800 rounded" />
-            ) : (
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <StatusIcon status={dbStatus} />
-                  <span className="text-xs font-semibold text-premium-main capitalize">{dbStatus}</span>
-                </div>
-                <div className="text-right">
-                  <StatusBadge status={dbStatus} />
-                  {dbLatency > 0 && (
-                    <p className="text-[9px] text-premium-muted mt-1">{dbLatency}ms latency</p>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Memory */}
-          <div className="premium-card p-5 space-y-3">
-            <div className="flex items-center gap-2">
-              <Cpu className="w-4 h-4 text-zinc-400" />
-              <p className="text-[10px] font-bold uppercase tracking-wider text-premium-muted">Server</p>
-            </div>
-            {loading ? (
-              <div className="h-10 animate-pulse bg-zinc-100 dark:bg-zinc-800 rounded" />
-            ) : (
-              <div>
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-                  <span className="text-xs font-semibold text-premium-main">Heap threshold: 150 MB</span>
-                </div>
-                <p className="text-[9px] text-premium-muted mt-1">Monitored via @nestjs/terminus</p>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Error Events */}
-      <div>
-        <p className="text-[10px] font-bold uppercase tracking-widest text-premium-muted mb-4">Errors</p>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="premium-card p-5 space-y-3">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-premium-muted">Error Events (Last Hour)</p>
-            {loading ? (
-              <div className="h-8 animate-pulse bg-zinc-100 dark:bg-zinc-800 rounded" />
-            ) : (
-              <div className="flex items-center gap-3">
-                {errorEventsLastHour === 0 ? (
-                  <CheckCircle2 className="w-5 h-5 text-emerald-500" />
-                ) : (
-                  <AlertTriangle className="w-5 h-5 text-amber-500" />
-                )}
-                <span className="text-xl font-bold text-premium-main">{errorEventsLastHour}</span>
-                <span className="text-xs text-premium-muted">error-related audit events</span>
-              </div>
-            )}
-          </div>
-
-          <ComingSoonCard
-            title="Error Rate & P50/P95 Response Time"
-            description="Requires instrumentation middleware (e.g. pino-http or OpenTelemetry). Monitoring setup required."
-          />
-        </div>
-      </div>
-
-      {/* Integration Status */}
-      <div>
-        <p className="text-[10px] font-bold uppercase tracking-widest text-premium-muted mb-4">Integration Status</p>
-        {loading ? (
-          <div className="premium-card p-5 h-40 animate-pulse bg-zinc-100 dark:bg-zinc-800" />
-        ) : (
-          <div className="premium-card overflow-hidden">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="border-b border-premium">
-                  <th className="px-5 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-premium-muted">Platform</th>
-                  <th className="px-5 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-premium-muted">Active</th>
-                  <th className="px-5 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-premium-muted">Failed</th>
-                  <th className="px-5 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-premium-muted">Disconnected</th>
-                  <th className="px-5 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-premium-muted">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-premium">
-                {['VERCEL', 'GITHUB', 'GODADDY', 'GMAIL'].map((provider) => {
-                  const stats = integrationMap.get(provider) || {};
-                  const active = stats['ACTIVE'] || 0;
-                  const failed = stats['ERROR'] || 0;
-                  const disconnected = stats['DISCONNECTED'] || 0;
-                  const overallStatus = failed > 0 ? 'ERROR' : active > 0 ? 'ACTIVE' : 'DISCONNECTED';
-                  return (
-                    <tr key={provider} className="hover:bg-zinc-50 dark:hover:bg-zinc-900/40 transition-colors">
-                      <td className="px-5 py-3 font-bold text-premium-main">{provider}</td>
-                      <td className="px-5 py-3 text-emerald-600 dark:text-emerald-400 font-semibold">{active}</td>
-                      <td className="px-5 py-3 text-red-600 dark:text-red-400 font-semibold">{failed}</td>
-                      <td className="px-5 py-3 text-zinc-500">{disconnected}</td>
-                      <td className="px-5 py-3"><StatusBadge status={overallStatus} /></td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      {/* External Platform Uptime — clearly unavailable */}
-      <div>
-        <p className="text-[10px] font-bold uppercase tracking-widest text-premium-muted mb-4">External Platform Uptime</p>
-        <div className="premium-card p-5 border border-zinc-200 dark:border-zinc-700 bg-zinc-50/50 dark:bg-zinc-900/20">
-          <div className="flex items-start gap-3">
-            <AlertCircle className="w-4 h-4 text-zinc-400 mt-0.5 flex-shrink-0" />
-            <div>
-              <p className="text-xs font-semibold text-premium-main mb-1">External Health Unavailable</p>
-              <p className="text-[10px] text-premium-muted leading-relaxed">
-                Third-party platform uptime (GitHub, Vercel, GoDaddy, Gmail) cannot be reliably monitored from the WITHUS backend.
-                For external platform status, check each provider&apos;s official status page.
-              </p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {[
-                  { name: 'GitHub Status', url: 'https://www.githubstatus.com' },
-                  { name: 'Vercel Status', url: 'https://www.vercel-status.com' },
-                  { name: 'Google Status', url: 'https://www.google.com/appsstatus' },
-                ].map((l) => (
-                  <a
-                    key={l.name}
-                    href={l.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-[10px] font-semibold text-blue-600 dark:text-blue-400 underline hover:no-underline"
-                  >
-                    {l.name} ↗
-                  </a>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
     </div>
+  );
+}
+
+export default function SystemHealthPage() {
+  return (
+    <Suspense fallback={<SuperAdminLoadingBlock label="Loading system health..." />}>
+      <HealthContent />
+    </Suspense>
   );
 }

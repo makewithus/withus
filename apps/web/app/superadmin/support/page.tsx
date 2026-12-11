@@ -1,84 +1,104 @@
 'use client';
 
 import React from 'react';
-import { Ticket, AlertCircle, Mail, HelpCircle, ArrowUpRight } from 'lucide-react';
+import Link from 'next/link';
 import { SupportCard } from '../../../components/common/SupportCard';
+import {
+  SuperAdminPageHeader,
+  SuperAdminCard,
+} from '../../../components/super-admin/SuperAdminUi';
+import {
+  HeartPulse,
+  Bell,
+  CreditCard,
+  Shield,
+  ArrowRight,
+  Mail,
+} from 'lucide-react';
+
+const TRIAGE_LINKS = [
+  {
+    title: 'System Health & Error Events',
+    desc: 'Inspect API/DB/Redis status, failed payments, and integration errors.',
+    href: '/superadmin/health?tab=errors',
+    icon: HeartPulse,
+  },
+  {
+    title: 'Active Operational Alerts',
+    desc: 'Review failed revocations, past-due billing, and stale approval queues.',
+    href: '/superadmin/notifications',
+    icon: Bell,
+  },
+  {
+    title: 'Billing & HDFC Ledger',
+    desc: 'Verify customer subscription tiers, payment statuses, and compliance state.',
+    href: '/superadmin/subscriptions?tab=revenue',
+    icon: CreditCard,
+  },
+  {
+    title: 'Global Security Audit Trail',
+    desc: 'Investigate login activity, session revocations, and rejected requests.',
+    href: '/superadmin/audit?tab=security',
+    icon: Shield,
+  },
+];
 
 export default function SupportPage() {
   return (
     <div className="max-w-7xl mx-auto space-y-6">
-      {/* Page Header */}
-      <div className="pb-3 border-b border-zinc-200 dark:border-zinc-800">
-        <h1 className="text-xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100 flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 flex items-center justify-center shadow-sm">
-            <Ticket className="w-4 h-4" />
-          </div>
-          WITHUS Support & Help Center
-        </h1>
-        <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 font-medium">
-          Direct email assistance and ticket-based support status for WITHUS platform accounts.
-        </p>
-      </div>
+      <SuperAdminPageHeader
+        eyebrow="SUPPORT & ESCALATIONS"
+        title="Support & Help Center"
+        description="Direct support email channel and quick operational triage links for customer escalations."
+      />
 
-      {/* Direct Email Support Banner — Always Active */}
       <SupportCard />
 
-      {/* Coming Soon Notice for Automated Infrastructure */}
-      <div className="bg-amber-50/80 dark:bg-amber-950/20 border border-amber-200/80 dark:border-amber-800/50 p-5 rounded-lg">
-        <div className="flex items-start gap-3.5">
-          <div className="w-9 h-9 rounded-full bg-amber-100 dark:bg-amber-900/40 flex items-center justify-center flex-shrink-0 mt-0.5">
-            <AlertCircle className="w-5 h-5 text-amber-600 dark:text-amber-400" />
-          </div>
-          <div className="space-y-1">
-            <h3 className="text-xs font-bold text-amber-900 dark:text-amber-300 uppercase tracking-wider">
-              Automated Support Infrastructure — Coming Soon
-            </h3>
-            <p className="text-xs text-amber-800 dark:text-amber-400 leading-relaxed font-medium">
-              In-app ticket creation, ticket status tracking, and SLA escalation workflows will be integrated when the automated ticketing backend is provisioned. Direct email support via{' '}
-              <a href="mailto:support@makewithus.in" className="font-bold underline">
-                support@makewithus.in
-              </a>{' '}
-              is live and fully monitored.
-            </p>
-          </div>
+      <SuperAdminCard className="p-5 flex items-start gap-3.5">
+        <div className="w-9 h-9 rounded-xl bg-[#0071E3]/10 text-[#0071E3] flex items-center justify-center flex-shrink-0">
+          <Mail className="w-4 h-4" />
         </div>
-      </div>
-
-      {/* Future Metric Cards Placeholder */}
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
-        {[
-          { label: 'Open Issues', icon: '🔴' },
-          { label: 'Resolved Issues', icon: '✅' },
-          { label: 'Pending Issues', icon: '🟡' },
-          { label: 'Critical Escalations', icon: '🚨' },
-        ].map((item) => (
-          <div
-            key={item.label}
-            className="bg-white dark:bg-zinc-900 p-5 rounded-lg flex flex-col items-center justify-center text-center space-y-2 border-dashed border-2 border-zinc-200 dark:border-zinc-800"
-          >
-            <span className="text-xl">{item.icon}</span>
-            <p className="text-xs font-bold text-zinc-900 dark:text-zinc-100">{item.label}</p>
-            <span className="text-[9px] font-bold uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800">
-              Infrastructure Deferred
-            </span>
-          </div>
-        ))}
-      </div>
-
-      {/* Ticket Table Placeholder */}
-      <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden shadow-sm p-8 text-center space-y-3 border-dashed border-2 border-zinc-200 dark:border-zinc-800">
-        <div className="w-12 h-12 rounded-full bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center mx-auto text-zinc-400">
-          <Ticket className="w-6 h-6" />
-        </div>
-        <div className="max-w-md mx-auto space-y-1">
-          <h4 className="text-xs font-bold text-zinc-900 dark:text-zinc-100">No Ticketing System Connected</h4>
-          <p className="text-[11px] text-zinc-500 leading-relaxed font-medium">
-            The support ticket log table will display organisation details, issue categories, SLAs, and resolution metrics once backend ticketing API integrations are connected.
+        <div className="space-y-1">
+          <h2 className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+            Email Support Channel
+          </h2>
+          <p className="text-xs text-[#86868B] leading-relaxed">
+            WITHUS support requests are handled directly via{' '}
+            <a
+              href="mailto:support@makewithus.in"
+              className="text-[#0071E3] font-medium hover:underline"
+            >
+              support@makewithus.in
+            </a>{' '}
+            (no separate internal ticketing database is enabled). Use the diagnostics shortcuts below to triage customer issues by organization or user.
           </p>
         </div>
-        <span className="inline-block text-[9px] font-bold uppercase tracking-widest px-3 py-1 rounded-full bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800">
-          Future Module — Infrastructure Required
-        </span>
+      </SuperAdminCard>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {TRIAGE_LINKS.map((item) => {
+          const Icon = item.icon;
+          return (
+            <Link key={item.href} href={item.href} className="block group">
+              <SuperAdminCard className="p-5 flex items-start justify-between gap-4 hover:border-[#D2D2D7] dark:hover:border-[#38383A] transition-colors h-full">
+                <div className="flex items-start gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-[#0071E3]/10 text-[#0071E3] flex items-center justify-center flex-shrink-0">
+                    <Icon className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] group-hover:text-[#0071E3] transition-colors">
+                      {item.title}
+                    </h3>
+                    <p className="text-xs text-[#86868B] mt-1 leading-relaxed">
+                      {item.desc}
+                    </p>
+                  </div>
+                </div>
+                <ArrowRight className="w-4 h-4 text-[#86868B] group-hover:text-[#0071E3] transition-colors flex-shrink-0 mt-1" />
+              </SuperAdminCard>
+            </Link>
+          );
+        })}
       </div>
     </div>
   );

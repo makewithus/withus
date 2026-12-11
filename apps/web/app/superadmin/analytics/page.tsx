@@ -1,61 +1,110 @@
 'use client';
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { superAdminApi } from '../../../lib/api/superadmin';
-import { BarChart3, RefreshCw, AlertTriangle, TrendingUp, Users, Zap, Clock, AlertCircle } from 'lucide-react';
+import { formatDate } from '../../../lib/formatters';
+import {
+  SuperAdminPageHeader,
+  SuperAdminCard,
+  SuperAdminKpiCard,
+  SuperAdminBadge,
+  SuperAdminRefreshButton,
+  SuperAdminErrorBanner,
+  SuperAdminLoadingBlock,
+  getErrorMessage,
+} from '../../../components/super-admin/SuperAdminUi';
+import {
+  BarChart3,
+  TrendingUp,
+  Users,
+  Zap,
+  Clock,
+  Repeat,
+  Target,
+  AlertCircle,
+  TrendingDown,
+} from 'lucide-react';
 
-function ComingSoonCard({
-  icon: Icon,
-  title,
-  subtitle,
-}: {
-  icon: React.ElementType;
-  title: string;
-  subtitle?: string;
-}) {
-  return (
-    <div className="premium-card p-5 flex flex-col items-center justify-center text-center space-y-2 min-h-[120px] border-dashed border-2 border-zinc-200 dark:border-zinc-700/60">
-      <div className="w-8 h-8 rounded-full bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center">
-        <Icon className="w-4 h-4 text-zinc-400" />
-      </div>
-      <div>
-        <p className="text-xs font-bold text-premium-main">{title}</p>
-        {subtitle && <p className="text-[10px] text-premium-muted mt-0.5">{subtitle}</p>}
-      </div>
-      <span className="text-[9px] font-bold uppercase tracking-widest px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800">
-        Coming Soon
-      </span>
-    </div>
-  );
+type TabKey = 'all' | 'activation' | 'retention' | 'conversion';
+
+const TABS: { key: TabKey; label: string; href: string }[] = [
+  { key: 'all', label: 'All Metrics', href: '/superadmin/analytics' },
+  {
+    key: 'activation',
+    label: 'Activation',
+    href: '/superadmin/analytics?tab=activation',
+  },
+  {
+    key: 'retention',
+    label: 'Retention',
+    href: '/superadmin/analytics?tab=retention',
+  },
+  {
+    key: 'conversion',
+    label: 'Conversion & Churn',
+    href: '/superadmin/analytics?tab=conversion',
+  },
+];
+
+interface RetentionCohort {
+  eligibleUsers: number;
+  retainedUsers: number;
+  rate: number | null;
 }
 
-function MetricCard({
-  icon: Icon,
-  label,
-  value,
-  note,
-  color = 'text-premium-main',
-}: {
-  icon: React.ElementType;
-  label: string;
-  value: number | string;
-  note?: string;
-  color?: string;
-}) {
-  return (
-    <div className="premium-card p-5 space-y-3">
-      <div className="flex items-center gap-2">
-        <Icon className="w-4 h-4 text-zinc-400" />
-        <p className="text-[10px] font-bold uppercase tracking-wider text-premium-muted">{label}</p>
-      </div>
-      <p className={`text-2xl font-bold ${color}`}>{value}</p>
-      {note && <p className="text-[9px] text-premium-muted italic leading-relaxed">{note}</p>}
-    </div>
-  );
+interface AnalyticsResponse {
+  acquisition?: { newOrgs: number; newUsers: number };
+  activation?: {
+    totalOrgs: number;
+    orgsWithSession: number;
+    orgsWithVault: number;
+    activationRate: number;
+    medianHoursToFirstVault: number | null;
+    medianHoursToFirstSession: number | null;
+  };
+  engagement?: {
+    activeUsersLast7d: number;
+    activeUsersLast30d: number;
+    auditEventsInPeriod: number;
+    credentialEvents: number;
+    approvalEvents: number;
+    sessionEvents: number;
+  };
+  retention?: {
+    d7: RetentionCohort;
+    d30: RetentionCohort;
+    d90: RetentionCohort;
+    note: string;
+  };
+  conversion?: {
+    totalOrgs: number;
+    freeOrgs: number;
+    activePaidOrgs: number;
+    everPaidOrgs: number;
+    proOrgs: number;
+    businessOrgs: number;
+    conversionRate: number;
+  };
+  churn?: {
+    cancelledOrgs: number;
+    expiredOrgs: number;
+    pastDueOrgs: number;
+    paidChurnRate: number | null;
+    recentReasons: { orgId: string; status: string; reason: string; at: string }[];
+  };
 }
 
-export default function AnalyticsPage() {
-  const [data, setData] = useState<any>(null);
+function AnalyticsContent() {
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const rawTab = searchParams?.get('tab');
+  const activeTab: TabKey =
+    rawTab === 'activation' || rawTab === 'retention' || rawTab === 'conversion'
+      ? rawTab
+      : 'all';
+
+  const [data, setData] = useState<AnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [days, setDays] = useState(30);
@@ -66,8 +115,8 @@ export default function AnalyticsPage() {
       setError(null);
       const res = await superAdminApi.getProductAnalytics(days);
       setData(res.data);
-    } catch (e: any) {
-      setError(e?.message || 'Failed to load analytics data');
+    } catch (e: unknown) {
+      setError(getErrorMessage(e, 'Failed to load product analytics.'));
     } finally {
       setLoading(false);
     }
@@ -77,219 +126,264 @@ export default function AnalyticsPage() {
     fetchData();
   }, [fetchData]);
 
-  return (
-    <div className="space-y-8">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-base font-bold text-premium-main flex items-center gap-2">
-            <BarChart3 className="w-4 h-4" /> Product Analytics
-          </h2>
-          <p className="text-[11px] text-premium-muted mt-0.5">Acquisition, activation, engagement, retention, and conversion</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <select
-            value={days}
-            onChange={(e) => setDays(Number(e.target.value))}
-            className="text-xs border border-premium rounded bg-premium-surface text-premium-main px-2 py-1.5 focus:outline-none focus:ring-1 focus:ring-zinc-400"
-          >
-            <option value={7}>Last 7 Days</option>
-            <option value={30}>Last 30 Days</option>
-            <option value={90}>Last 90 Days</option>
-          </select>
-          <button
-            onClick={fetchData}
-            disabled={loading}
-            className="flex items-center gap-1.5 premium-button-secondary py-1.5 px-3 text-xs font-semibold"
-          >
-            <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
-        </div>
-      </div>
+  const showAll = activeTab === 'all';
+  const showActivation = showAll || activeTab === 'activation';
+  const showRetention = showAll || activeTab === 'retention';
+  const showConversion = showAll || activeTab === 'conversion';
 
-      {error && (
-        <div className="premium-card p-4 bg-red-50 dark:bg-red-950/20 border-red-200 dark:border-red-900 text-red-700 dark:text-red-400 text-xs font-medium flex items-center gap-2">
-          <AlertTriangle className="w-3.5 h-3.5" /> {error}
+  const formatMedian = (val: number | null | undefined) => {
+    if (val === null || val === undefined) return '—';
+    return val < 1 ? `${Math.round(val * 60)}m` : `${val}h`;
+  };
+
+  return (
+    <div className="max-w-7xl mx-auto space-y-6">
+      <SuperAdminPageHeader
+        eyebrow="PRODUCT & COHORT TELEMETRY"
+        title="Product Analytics"
+        description="Acquisition, activation speed, portal audit retention, conversion, and churn — strictly from database records."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1 p-1 bg-white dark:bg-[#1C1C1E] border border-[#E5E5EA] dark:border-[#2C2C2E] rounded-lg shadow-sm">
+              {TABS.map((t) => (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => router.push(t.href)}
+                  className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
+                    activeTab === t.key
+                      ? 'bg-[#0071E3] text-white shadow-sm'
+                      : 'text-[#86868B] hover:text-[#1D1D1F] dark:hover:text-[#F5F5F7]'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            <select
+              value={days}
+              onChange={(e) => setDays(Number(e.target.value))}
+              className="h-9 px-3 text-xs font-medium text-[#1D1D1F] dark:text-[#F5F5F7] bg-white dark:bg-[#1C1C1E] border border-[#D2D2D7] dark:border-[#38383A] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0071E3]/40 shadow-sm"
+            >
+              <option value={7}>Last 7 Days</option>
+              <option value={30}>Last 30 Days</option>
+              <option value={90}>Last 90 Days</option>
+            </select>
+            <SuperAdminRefreshButton loading={loading} onClick={fetchData} />
+          </div>
+        }
+      />
+
+      {error && <SuperAdminErrorBanner message={error} onRetry={fetchData} />}
+
+      {loading && !data ? (
+        <SuperAdminLoadingBlock label="Calculating database metrics..." />
+      ) : !data ? null : (
+        <div className="space-y-6">
+          {/* Acquisition & Engagement (on Overview) */}
+          {showAll && (
+            <>
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#86868B] mb-3">
+                  Acquisition & Engagement ({days}d Window)
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <SuperAdminKpiCard
+                    icon={TrendingUp}
+                    label="New Organizations"
+                    value={data.acquisition?.newOrgs ?? 0}
+                    sub={`Created in last ${days} days`}
+                    tone="green"
+                  />
+                  <SuperAdminKpiCard
+                    icon={Users}
+                    label="New Users"
+                    value={data.acquisition?.newUsers ?? 0}
+                    sub={`Registered in last ${days} days`}
+                    tone="blue"
+                  />
+                  <SuperAdminKpiCard
+                    icon={Users}
+                    label="Active Users (7d / 30d)"
+                    value={`${data.engagement?.activeUsersLast7d ?? 0} / ${data.engagement?.activeUsersLast30d ?? 0}`}
+                    sub="Distinct actors in AuditEvent"
+                    tone="purple"
+                  />
+                  <SuperAdminKpiCard
+                    icon={BarChart3}
+                    label="Portal Events (Period)"
+                    value={data.engagement?.auditEventsInPeriod ?? 0}
+                    sub={`${data.engagement?.credentialEvents ?? 0} secret · ${data.engagement?.sessionEvents ?? 0} session · ${data.engagement?.approvalEvents ?? 0} approval`}
+                    tone="neutral"
+                  />
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* Activation */}
+          {showActivation && (
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#86868B] mb-3">
+                Activation & Time to Value
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <SuperAdminKpiCard
+                  icon={Zap}
+                  label="Orgs with Vault"
+                  value={data.activation?.orgsWithVault ?? 0}
+                  sub={`Out of ${data.activation?.totalOrgs ?? 0} active organizations`}
+                  tone="blue"
+                />
+                <SuperAdminKpiCard
+                  icon={Zap}
+                  label="Orgs with First Session"
+                  value={data.activation?.orgsWithSession ?? 0}
+                  sub={`${data.activation?.activationRate ?? 0}% organization activation rate`}
+                  tone="green"
+                />
+                <SuperAdminKpiCard
+                  icon={Clock}
+                  label="Median Time to First Vault"
+                  value={formatMedian(data.activation?.medianHoursToFirstVault)}
+                  sub="Org creation → first Vault created"
+                  tone="purple"
+                />
+                <SuperAdminKpiCard
+                  icon={Clock}
+                  label="Median Time to First Session"
+                  value={formatMedian(data.activation?.medianHoursToFirstSession)}
+                  sub="Org creation → first DelegatedSession"
+                  tone="amber"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Retention */}
+          {showRetention && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#86868B]">
+                  Audit-Activity User Retention Cohorts
+                </p>
+                <span className="inline-flex items-center gap-1.5 text-[11px] text-[#86868B]">
+                  <AlertCircle className="w-3.5 h-3.5" />
+                  {data.retention?.note}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {[
+                  { label: '7-Day Retention', cohort: data.retention?.d7 },
+                  { label: '30-Day Retention', cohort: data.retention?.d30 },
+                  { label: '90-Day Retention', cohort: data.retention?.d90 },
+                ].map(({ label, cohort }) => (
+                  <SuperAdminKpiCard
+                    key={label}
+                    icon={Repeat}
+                    label={label}
+                    value={
+                      cohort?.rate !== null && cohort?.rate !== undefined
+                        ? `${cohort.rate}%`
+                        : 'Insufficient age'
+                    }
+                    sub={
+                      cohort && cohort.eligibleUsers > 0
+                        ? `${cohort.retainedUsers} of ${cohort.eligibleUsers} eligible users active after horizon`
+                        : 'No registered users old enough yet'
+                    }
+                    tone={cohort?.rate !== null && cohort?.rate !== undefined ? 'blue' : 'neutral'}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Conversion & Churn */}
+          {showConversion && (
+            <div className="space-y-4">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#86868B]">
+                Conversion & Subscription Churn
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <SuperAdminKpiCard
+                  icon={Target}
+                  label="Ever-Paid Conversion Rate"
+                  value={`${data.conversion?.conversionRate ?? 0}%`}
+                  sub={`${data.conversion?.everPaidOrgs ?? 0} of ${data.conversion?.totalOrgs ?? 0} orgs charged`}
+                  tone="green"
+                />
+                <SuperAdminKpiCard
+                  icon={Users}
+                  label="Plan Mix"
+                  value={`${data.conversion?.activePaidOrgs ?? 0} Paid`}
+                  sub={`Free: ${data.conversion?.freeOrgs ?? 0} · Pro: ${data.conversion?.proOrgs ?? 0} · Biz: ${data.conversion?.businessOrgs ?? 0}`}
+                  tone="blue"
+                />
+                <SuperAdminKpiCard
+                  icon={TrendingDown}
+                  label="Paid Churn Rate"
+                  value={
+                    data.churn?.paidChurnRate !== null &&
+                    data.churn?.paidChurnRate !== undefined
+                      ? `${data.churn.paidChurnRate}%`
+                      : 'No paid base'
+                  }
+                  sub={`${data.churn?.cancelledOrgs ?? 0} cancelled · ${data.churn?.expiredOrgs ?? 0} expired`}
+                  tone="amber"
+                />
+                <SuperAdminKpiCard
+                  icon={AlertCircle}
+                  label="Past-Due Grace"
+                  value={data.churn?.pastDueOrgs ?? 0}
+                  sub="Subscriptions currently retrying renewal"
+                  tone={(data.churn?.pastDueOrgs ?? 0) > 0 ? 'red' : 'neutral'}
+                />
+              </div>
+
+              {(data.churn?.recentReasons?.length ?? 0) > 0 && (
+                <SuperAdminCard className="overflow-hidden">
+                  <div className="px-5 py-3 border-b border-[#E5E5EA] dark:border-[#2C2C2E]">
+                    <h2 className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                      Recorded Cancellation & Payment Failure Reasons
+                    </h2>
+                  </div>
+                  <div className="divide-y divide-[#E5E5EA] dark:divide-[#2C2C2E]">
+                    {(data.churn?.recentReasons || []).map((r, idx) => (
+                      <div
+                        key={`${r.orgId}-${idx}`}
+                        className="px-5 py-3 flex items-center justify-between gap-4 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <SuperAdminBadge
+                            tone={r.status === 'PAST_DUE' ? 'red' : 'amber'}
+                          >
+                            {r.status}
+                          </SuperAdminBadge>
+                          <span className="ml-2 text-[#1D1D1F] dark:text-[#F5F5F7]">
+                            {r.reason}
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-[#86868B] font-number flex-shrink-0">
+                          {formatDate(r.at)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </SuperAdminCard>
+              )}
+            </div>
+          )}
         </div>
       )}
-
-      {/* Acquisition */}
-      <div>
-        <p className="text-[10px] font-bold uppercase tracking-widest text-premium-muted mb-4">Acquisition</p>
-        <div className="grid grid-cols-2 xl:grid-cols-3 gap-4">
-          {loading ? (
-            [0, 1, 2, 3, 4, 5].map((i) => <div key={i} className="premium-card p-5 h-28 animate-pulse bg-zinc-100 dark:bg-zinc-800" />)
-          ) : (
-            <>
-              <MetricCard
-                icon={TrendingUp}
-                label="New Organisations"
-                value={data?.acquisition?.newOrgs ?? '—'}
-                note={`Last ${days} days`}
-                color="text-emerald-600 dark:text-emerald-400"
-              />
-              <MetricCard
-                icon={Users}
-                label="New Users"
-                value={data?.acquisition?.newUsers ?? '—'}
-                note={`Last ${days} days`}
-                color="text-blue-600 dark:text-blue-400"
-              />
-              <ComingSoonCard
-                icon={TrendingUp}
-                title="Registration Source"
-                subtitle="Source tracking requires UTM parameters stored at registration"
-              />
-              <ComingSoonCard
-                icon={TrendingUp}
-                title="Referral"
-                subtitle="Referral code tracking requires a referral system integrated at sign-up"
-              />
-              <ComingSoonCard
-                icon={TrendingUp}
-                title="Campaign Attribution"
-                subtitle="Campaign tracking requires UTM parameter capture at registration"
-              />
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Activation */}
-      <div>
-        <p className="text-[10px] font-bold uppercase tracking-widest text-premium-muted mb-4">Activation</p>
-        <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
-          {loading ? (
-            [0, 1, 2, 3].map((i) => <div key={i} className="premium-card p-5 h-28 animate-pulse bg-zinc-100 dark:bg-zinc-800" />)
-          ) : (
-            <>
-              <MetricCard
-                icon={Zap}
-                label="Orgs with First Session"
-                value={data?.activation?.orgsWithSession ?? '—'}
-                note="Organisations that ran at least one delegated session"
-                color="text-purple-600 dark:text-purple-400"
-              />
-              <MetricCard
-                icon={Zap}
-                label="Activation Rate"
-                value={`${data?.activation?.activationRate ?? '—'}%`}
-                note="Orgs with at least one session / total orgs"
-              />
-              <MetricCard
-                icon={Zap}
-                label="Orgs with Vault"
-                value={data?.activation?.orgsWithVault ?? '—'}
-                note="Organisations with at least one vault created"
-              />
-              <ComingSoonCard icon={Clock} title="Time to Activation" subtitle="Registration → first session duration" />
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Engagement */}
-      <div>
-        <p className="text-[10px] font-bold uppercase tracking-widest text-premium-muted mb-4">Engagement</p>
-        <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
-          {loading ? (
-            [0, 1, 2, 3].map((i) => <div key={i} className="premium-card p-5 h-28 animate-pulse bg-zinc-100 dark:bg-zinc-800" />)
-          ) : (
-            <>
-              <MetricCard
-                icon={Users}
-                label="Active Users (7d)"
-                value={data?.engagement?.activeUsersLast7d ?? '—'}
-                note="Approx. from audit activity"
-                color="text-emerald-600 dark:text-emerald-400"
-              />
-              <MetricCard
-                icon={Users}
-                label="Active Users (30d)"
-                value={data?.engagement?.activeUsersLast30d ?? '—'}
-                note="Approx. from audit activity"
-              />
-              <MetricCard
-                icon={BarChart3}
-                label="Audit Events"
-                value={data?.engagement?.auditEventsInPeriod ?? '—'}
-                note={`Last ${days} days`}
-              />
-              <MetricCard
-                icon={Zap}
-                label="Credential Events"
-                value={data?.engagement?.credentialEvents ?? '—'}
-                note="Secret created/updated/deleted/revealed"
-              />
-            </>
-          )}
-        </div>
-
-        {!loading && data?.engagement?.note && (
-          <div className="mt-3 flex items-center gap-2 text-[10px] text-premium-muted italic">
-            <AlertCircle className="w-3 h-3 flex-shrink-0" />
-            {data.engagement.note}
-          </div>
-        )}
-      </div>
-
-      {/* Retention */}
-      <div>
-        <p className="text-[10px] font-bold uppercase tracking-widest text-premium-muted mb-4">Retention</p>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <ComingSoonCard
-            icon={Clock}
-            title="7-Day Retention"
-            subtitle="Users/orgs active in the 7 days after their first activity"
-          />
-          <ComingSoonCard
-            icon={Clock}
-            title="30-Day Retention"
-            subtitle="Users/orgs active in the 30 days after their first activity"
-          />
-          <ComingSoonCard
-            icon={Clock}
-            title="90-Day Retention"
-            subtitle="Requires a dedicated daily-active-user tracking table for precision"
-          />
-        </div>
-      </div>
-
-      {/* Conversion & Churn */}
-      <div>
-        <p className="text-[10px] font-bold uppercase tracking-widest text-premium-muted mb-4">Conversion & Churn</p>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="premium-card p-6 flex flex-col items-center justify-center text-center space-y-3 min-h-[160px] border-dashed border-2 border-zinc-200 dark:border-zinc-700/60">
-            <div className="w-9 h-9 rounded-full bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center">
-              <TrendingUp className="w-4 h-4 text-zinc-400" />
-            </div>
-            <div>
-              <p className="text-xs font-bold text-premium-main">Free → Pro Conversion</p>
-              <p className="text-[10px] text-premium-muted mt-1 leading-relaxed max-w-xs">
-                Conversion rate from Free to Pro plan. Available after subscription & billing integration.
-              </p>
-            </div>
-            <span className="text-[9px] font-bold uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800">
-              Billing Integration Required
-            </span>
-          </div>
-          <div className="premium-card p-6 flex flex-col items-center justify-center text-center space-y-3 min-h-[160px] border-dashed border-2 border-zinc-200 dark:border-zinc-700/60">
-            <div className="w-9 h-9 rounded-full bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center">
-              <AlertTriangle className="w-4 h-4 text-zinc-400" />
-            </div>
-            <div>
-              <p className="text-xs font-bold text-premium-main">Churn Analytics</p>
-              <p className="text-[10px] text-premium-muted mt-1 leading-relaxed max-w-xs">
-                Cancelled organisations, inactive churn, and churn reasons. Available after subscription tracking.
-              </p>
-            </div>
-            <span className="text-[9px] font-bold uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800">
-              Billing Integration Required
-            </span>
-          </div>
-        </div>
-      </div>
     </div>
+  );
+}
+
+export default function AnalyticsPage() {
+  return (
+    <Suspense fallback={<SuperAdminLoadingBlock label="Loading analytics..." />}>
+      <AnalyticsContent />
+    </Suspense>
   );
 }

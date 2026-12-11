@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { useIncomingSessions, useOutgoingSessions, useRevokeSession } from '../../hooks/useSessions';
 import { sessionsApi } from '../../lib/api/sessions';
 import { DashboardShell } from '../../components/layout/DashboardShell';
@@ -8,7 +9,7 @@ import { CreateSessionModal } from '../../components/sessions/CreateSessionModal
 import { RequestAccessModal } from '../../components/sessions/RequestAccessModal';
 import { ConfirmModal } from '../../components/common/ConfirmModal';
 import { PromptModal } from '../../components/common/PromptModal';
-import { Plus, Trash2, Clock, CheckCircle2, XCircle, Eye, Loader2, Users, ArrowRight, Shield } from 'lucide-react';
+import { Plus, Trash2, Clock, CheckCircle2, XCircle, Eye, Loader2, Users, ArrowRight, Shield, BookOpen } from 'lucide-react';
 import { SessionStatus } from '@repo/types';
 import { useAuth } from '../../lib/auth/AuthContext';
 import { useToast } from '../../components/common/Toast';
@@ -119,6 +120,13 @@ export default function SessionsPage() {
 
           {canCreateSession && (
             <div className="flex items-center gap-2 flex-wrap flex-shrink-0">
+              <Link
+                href={canGrantAccess ? '/guide?role=owner' : '/guide?role=collaborator'}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#D2D2D7] dark:border-[#38383A] bg-white dark:bg-[#1C1C1E] hover:bg-[#F5F5F7] dark:hover:bg-[#2C2C2E] text-[#1D1D1F] dark:text-[#F5F5F7] text-xs font-medium shadow-sm transition-colors flex-shrink-0"
+              >
+                <BookOpen className="w-3.5 h-3.5 text-[#0071E3]" />
+                <span>User Guide</span>
+              </Link>
               {showRequestButton && (
                 <button
                   onClick={() => setModalMode('request')}

@@ -335,6 +335,26 @@ export default function AcceptInvitePage({ params }: { params: Promise<{ token: 
                 Use your invited address <span className="text-white font-medium underline underline-offset-2">{inviteDetails.invitedEmail}</span> to claim your access.
               </p>
             </div>
+
+            <div className="pt-3 border-t border-white/15 flex flex-wrap items-center justify-center gap-3 text-[11px] text-white/80">
+              <Link
+                href="/guide?role=collaborator"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline underline-offset-2 hover:text-white transition-colors"
+              >
+                Read Onboarding Guide
+              </Link>
+              <span className="text-white/40">·</span>
+              <a
+                href="/downloads/WITHUS-User-Guide.pdf"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline underline-offset-2 hover:text-white transition-colors"
+              >
+                Download PDF Guide (27 pages)
+              </a>
+            </div>
           </div>
         </Card>
       </Wrapper>

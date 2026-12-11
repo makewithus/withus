@@ -7,7 +7,7 @@ import { useVaults } from '../../hooks/useVaults';
 import { useMyRequests, usePendingApprovals } from '../../hooks/useApprovals';
 import { hasPermission } from '../../lib/auth/permissions';
 import { useIncomingSessions, useOutgoingSessions } from '../../hooks/useSessions';
-import { Shield, Key, CheckSquare, Users, ArrowRight, Plus, Puzzle, Lock } from 'lucide-react';
+import { Shield, Key, CheckSquare, Users, ArrowRight, Plus, Puzzle, Lock, BookOpen, Download } from 'lucide-react';
 import { formatDate } from '../../lib/formatters';
 import { SupportCard } from '../common/SupportCard';
 
@@ -191,13 +191,20 @@ export function DashboardSummary() {
               <p className="text-xs text-[#86868B] dark:text-[#8E8E93] mt-1 max-w-sm mx-auto leading-relaxed">
                 Create your first secure vault to organize credentials and grant controlled access to your team.
               </p>
-              <div className="mt-4">
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
                 <Link
                   href="/vaults"
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-medium shadow-sm transition-colors"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Create Your First Vault</span>
+                </Link>
+                <Link
+                  href="/guide"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#D2D2D7] dark:border-[#38383A] bg-white dark:bg-[#2C2C2E] hover:bg-[#F5F5F7] dark:hover:bg-[#38383A] text-xs font-medium text-[#1D1D1F] dark:text-[#F5F5F7] transition-colors"
+                >
+                  <BookOpen className="w-3.5 h-3.5 text-[#0071E3]" />
+                  <span>Read User Guide</span>
                 </Link>
               </div>
               <div className="mt-6 flex items-center justify-center gap-1.5 text-[11px] text-[#86868B] dark:text-[#8E8E93]">
@@ -311,6 +318,43 @@ export function DashboardSummary() {
               <ArrowRight className="w-3 h-3 text-[#AEAEB2] group-hover:text-[#1D1D1F] dark:group-hover:text-white transition-colors flex-shrink-0" />
             </Link>
           ))}
+        </div>
+      </div>
+
+      {/* Onboarding User Guide Callout */}
+      <div className="rounded-xl bg-white dark:bg-[#1C1C1E] border border-[#E5E5EA] dark:border-[#2C2C2E] p-5 shadow-[0_1px_3px_rgba(0,0,0,0.03)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-start gap-3.5">
+          <div className="w-9 h-9 rounded-lg bg-[#0071E3]/10 text-[#0071E3] flex items-center justify-center flex-shrink-0">
+            <BookOpen className="w-4 h-4" />
+          </div>
+          <div className="space-y-0.5">
+            <h4 className="text-xs sm:text-sm font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] tracking-tight">
+              {canReview ? 'How to Use WITHUS · Owner & Admin Guide' : 'How to Use WITHUS · Collaborator Quick Start'}
+            </h4>
+            <p className="text-xs text-[#86868B] dark:text-[#8E8E93] leading-relaxed font-normal">
+              {canReview
+                ? 'Step-by-step walkthrough: add team members, save logins in Vaults, connect Gmail for OTP codes, and grant or revoke access in one click.'
+                : 'New to delegated access? Learn how to install WithUs Vault, sign in automatically with zero raw passwords, and monitor session limits.'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto flex-shrink-0">
+          <Link
+            href={canReview ? '/guide?role=owner' : '/guide?role=collaborator'}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-medium transition-colors shadow-sm"
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>Open Guide</span>
+          </Link>
+          <a
+            href="/downloads/WITHUS-User-Guide.pdf"
+            download="WITHUS-User-Guide.pdf"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium text-[#1D1D1F] dark:text-[#F5F5F7] bg-white dark:bg-[#2C2C2E] border border-[#D2D2D7] dark:border-[#38383A] hover:bg-[#F5F5F7] dark:hover:bg-[#38383A] transition-colors shadow-sm"
+          >
+            <Download className="w-3.5 h-3.5 text-[#0071E3]" />
+            <span>PDF (27 Pages)</span>
+          </a>
         </div>
       </div>
 

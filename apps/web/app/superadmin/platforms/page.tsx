@@ -1,18 +1,45 @@
 'use client';
 
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { superAdminApi } from '../../../lib/api/superadmin';
+import { formatDateTime } from '../../../lib/formatters';
 import {
-  Puzzle, Zap, AlertTriangle, Activity, RefreshCw,
-  CheckCircle2, XCircle, Clock, Info, Globe,
-  GitBranch, Triangle, Mail, ShoppingBag, CreditCard,
-  Wallet, Share2, Landmark, ShieldCheck, FileText,
-  Search, SlidersHorizontal, Key, Check, Server, Shield, Sparkles, Layers,
+  SuperAdminPageHeader,
+  SuperAdminCard,
+  SuperAdminKpiCard,
+  SuperAdminBadge,
+  SuperAdminErrorBanner,
+  SuperAdminLoadingBlock,
+  SuperAdminEmptyBlock,
+  SuperAdminPagination,
+  getErrorMessage,
+} from '../../../components/super-admin/SuperAdminUi';
+import {
+  Puzzle,
+  Zap,
+  Activity,
+  CheckCircle2,
+  Clock,
+  Info,
+  Globe,
+  GitBranch,
+  Triangle,
+  Mail,
+  ShoppingBag,
+  CreditCard,
+  Wallet,
+  Share2,
+  Landmark,
+  ShieldCheck,
+  FileText,
+  Search,
+  Key,
+  Server,
+  Shield,
+  Layers,
 } from 'lucide-react';
-import { formatDate } from '../../../lib/formatters';
-
-// ─── Types ────────────────────────────────────────────────────────────────────
 
 type AutofillSupport = 'full' | 'partial' | 'manual_step';
 
@@ -24,11 +51,20 @@ type VaultPlatform = {
   nativeApiIntegration: boolean;
   otpSupport: boolean;
   otpType?: string;
+  skipAutoSubmit?: boolean;
   limitations: string | null;
-  integrationConnections: { total: number; active: number; failed: number; disconnected: number } | null;
-  nativeSessionCount: number | null;
-  activePresenceCount: number | null;
-  analyticsNote: string | null;
+  vaultCount: number;
+  orgAdoptionCount: number;
+  freeSelectionCount: number;
+  totalSessionCount: number;
+  activeSessionCount: number;
+  activePresenceCount: number;
+  integrationConnections: {
+    total: number;
+    active: number;
+    failed: number;
+    disconnected: number;
+  } | null;
 };
 
 type IntegrationStat = {
@@ -37,314 +73,219 @@ type IntegrationStat = {
   active: number;
   failed: number;
   disconnected: number;
+  healthRate: number;
   orgs: number;
   sessions: number;
+  sessions15d: number;
 };
-
-// ─── Visual Brand Icons & Badges ──────────────────────────────────────────────
 
 function PlatformBrandIcon({ platformId }: { platformId: string }) {
   switch (platformId) {
     case 'GITHUB':
       return (
-        <div className="w-10 h-10 rounded-lg bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 flex items-center justify-center font-bold shadow-sm flex-shrink-0">
+        <div className="w-10 h-10 rounded-xl bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 flex items-center justify-center flex-shrink-0">
           <GitBranch className="w-5 h-5" />
         </div>
       );
     case 'VERCEL':
       return (
-        <div className="w-10 h-10 rounded-lg bg-black text-white dark:bg-zinc-100 dark:text-black flex items-center justify-center font-bold shadow-sm flex-shrink-0">
-          <Triangle className="w-4 h-4 fill-current text-white dark:text-black" />
+        <div className="w-10 h-10 rounded-xl bg-black text-white dark:bg-zinc-100 dark:text-black flex items-center justify-center flex-shrink-0">
+          <Triangle className="w-4 h-4 fill-current" />
         </div>
       );
     case 'GODADDY':
       return (
-        <div className="w-10 h-10 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-bold shadow-sm flex-shrink-0">
+        <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center flex-shrink-0">
           <Globe className="w-5 h-5" />
         </div>
       );
     case 'GMAIL':
       return (
-        <div className="w-10 h-10 rounded-lg bg-rose-600 text-white flex items-center justify-center font-bold shadow-sm flex-shrink-0">
+        <div className="w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center flex-shrink-0">
           <Mail className="w-5 h-5" />
         </div>
       );
     case 'SHOPIFY':
       return (
-        <div className="w-10 h-10 rounded-lg bg-emerald-700 text-white flex items-center justify-center font-bold shadow-sm flex-shrink-0">
+        <div className="w-10 h-10 rounded-xl bg-emerald-700 text-white flex items-center justify-center flex-shrink-0">
           <ShoppingBag className="w-5 h-5" />
         </div>
       );
     case 'STRIPE':
       return (
-        <div className="w-10 h-10 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-bold shadow-sm flex-shrink-0">
+        <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center flex-shrink-0">
           <CreditCard className="w-5 h-5" />
         </div>
       );
     case 'RAZORPAY':
       return (
-        <div className="w-10 h-10 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold shadow-sm flex-shrink-0">
+        <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center flex-shrink-0">
           <Wallet className="w-5 h-5" />
         </div>
       );
     case 'LINKEDIN':
       return (
-        <div className="w-10 h-10 rounded-lg bg-sky-600 text-white flex items-center justify-center font-bold shadow-sm flex-shrink-0">
+        <div className="w-10 h-10 rounded-xl bg-sky-600 text-white flex items-center justify-center flex-shrink-0">
           <Share2 className="w-5 h-5" />
         </div>
       );
     case 'MCA':
       return (
-        <div className="w-10 h-10 rounded-lg bg-amber-600 text-white flex items-center justify-center font-bold shadow-sm flex-shrink-0">
+        <div className="w-10 h-10 rounded-xl bg-amber-600 text-white flex items-center justify-center flex-shrink-0">
           <Landmark className="w-5 h-5" />
         </div>
       );
     case 'GST':
       return (
-        <div className="w-10 h-10 rounded-lg bg-orange-600 text-white flex items-center justify-center font-bold shadow-sm flex-shrink-0">
+        <div className="w-10 h-10 rounded-xl bg-orange-600 text-white flex items-center justify-center flex-shrink-0">
           <ShieldCheck className="w-5 h-5" />
         </div>
       );
     case 'UDYAM':
       return (
-        <div className="w-10 h-10 rounded-lg bg-teal-600 text-white flex items-center justify-center font-bold shadow-sm flex-shrink-0">
+        <div className="w-10 h-10 rounded-xl bg-teal-600 text-white flex items-center justify-center flex-shrink-0">
           <FileText className="w-5 h-5" />
         </div>
       );
     case 'INCOMETAX':
       return (
-        <div className="w-10 h-10 rounded-lg bg-blue-700 text-white flex items-center justify-center font-bold shadow-sm flex-shrink-0">
+        <div className="w-10 h-10 rounded-xl bg-[#0071E3] text-white flex items-center justify-center flex-shrink-0">
           <Landmark className="w-5 h-5" />
         </div>
       );
     default:
       return (
-        <div className="w-10 h-10 rounded-lg bg-zinc-800 text-white flex items-center justify-center font-bold shadow-sm flex-shrink-0">
+        <div className="w-10 h-10 rounded-xl bg-zinc-800 text-white flex items-center justify-center flex-shrink-0">
           <Server className="w-5 h-5" />
         </div>
       );
   }
 }
 
-function NativeProviderIcon({ provider }: { provider: string }) {
-  switch (provider) {
-    case 'VERCEL':
-      return (
-        <div className="w-8 h-8 rounded-md bg-black text-white dark:bg-zinc-100 dark:text-black flex items-center justify-center font-bold shadow-sm flex-shrink-0">
-          <Triangle className="w-3.5 h-3.5 fill-current text-white dark:text-black" />
-        </div>
-      );
-    case 'GITHUB':
-      return (
-        <div className="w-8 h-8 rounded-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 flex items-center justify-center font-bold shadow-sm flex-shrink-0">
-          <GitBranch className="w-4 h-4" />
-        </div>
-      );
-    case 'GODADDY':
-      return (
-        <div className="w-8 h-8 rounded-md bg-emerald-600 text-white flex items-center justify-center font-bold shadow-sm flex-shrink-0">
-          <Globe className="w-4 h-4" />
-        </div>
-      );
-    case 'GMAIL':
-      return (
-        <div className="w-8 h-8 rounded-md bg-rose-600 text-white flex items-center justify-center font-bold shadow-sm flex-shrink-0">
-          <Mail className="w-4 h-4" />
-        </div>
-      );
-    default:
-      return (
-        <div className="w-8 h-8 rounded-md bg-zinc-800 text-white flex items-center justify-center font-bold shadow-sm flex-shrink-0">
-          <Zap className="w-4 h-4" />
-        </div>
-      );
-  }
-}
-
 function AutofillBadge({ level }: { level: AutofillSupport }) {
-  switch (level) {
-    case 'full':
-      return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
-          <CheckCircle2 className="w-3 h-3 text-emerald-500 flex-shrink-0" /> Full Autofill
-        </span>
-      );
-    case 'partial':
-      return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20">
-          <Clock className="w-3 h-3 text-amber-500 flex-shrink-0" /> Partial Autofill
-        </span>
-      );
-    case 'manual_step':
-      return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-blue-500/10 text-blue-700 dark:text-blue-400 border border-blue-500/20">
-          <Info className="w-3 h-3 text-blue-500 flex-shrink-0" /> Fill + Manual Step
-        </span>
-      );
-  }
-}
-
-function NativeBadge({ supported }: { supported: boolean }) {
-  return supported ? (
-    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-purple-500/10 text-purple-700 dark:text-purple-400 border border-purple-500/20">
-      <Zap className="w-3 h-3 text-purple-500 flex-shrink-0" /> Native API
-    </span>
-  ) : (
-    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400 border border-zinc-200 dark:border-zinc-700">
-      <Key className="w-3 h-3 text-zinc-400 flex-shrink-0" /> Vault Autofill
-    </span>
-  );
-}
-
-function MetricValue({ value }: { value: number | null }) {
-  if (value === null) {
+  if (level === 'full') {
     return (
-      <span className="text-zinc-400 dark:text-zinc-500 font-mono text-xs" title="Analytics unavailable — platform field not stored on Secret">
-        —
-      </span>
+      <SuperAdminBadge tone="green">
+        <CheckCircle2 className="w-3 h-3" /> Full Autofill
+      </SuperAdminBadge>
     );
   }
-  return <span className="font-bold text-zinc-900 dark:text-zinc-100 font-number">{value}</span>;
+  if (level === 'partial') {
+    return (
+      <SuperAdminBadge tone="amber">
+        <Clock className="w-3 h-3" /> Module / Multi-Step
+      </SuperAdminBadge>
+    );
+  }
+  return (
+    <SuperAdminBadge tone="blue">
+      <Info className="w-3 h-3" /> Fill + Manual Step
+    </SuperAdminBadge>
+  );
 }
-
-// ─── Platform Ecosystem Tab ───────────────────────────────────────────────────
 
 function PlatformEcosystemTab() {
   const [platforms, setPlatforms] = useState<VaultPlatform[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [selectedCategory, setSelectedCategory] = useState('all');
 
-  useEffect(() => {
-    setLoading(true);
-    superAdminApi.getPlatformEcosystem()
-      .then((res) => setPlatforms(res.data?.platforms || []))
-      .catch(() => setError('Failed to load platform ecosystem data.'))
-      .finally(() => setLoading(false));
+  const fetchEcosystem = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const res = await superAdminApi.getPlatformEcosystem();
+      setPlatforms(res.data?.platforms || []);
+    } catch (e: unknown) {
+      setError(getErrorMessage(e, 'Failed to load platform ecosystem data.'));
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
+  useEffect(() => {
+    fetchEcosystem();
+  }, [fetchEcosystem]);
+
   const categories = useMemo(() => {
-    const cats = Array.from(new Set(platforms.map((p) => p.category)));
-    return ['all', ...cats];
+    return ['all', ...Array.from(new Set(platforms.map((p) => p.category)))];
   }, [platforms]);
 
   const filteredPlatforms = useMemo(() => {
-    return platforms.filter((platform) => {
-      const matchesSearch =
-        platform.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        platform.category.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        platform.id.toLowerCase().includes(searchQuery.toLowerCase());
-      const matchesCategory =
-        selectedCategory === 'all' || platform.category === selectedCategory;
-      return matchesSearch && matchesCategory;
+    const q = searchQuery.toLowerCase();
+    return platforms.filter((p) => {
+      const hitSearch =
+        p.name.toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q) ||
+        p.id.toLowerCase().includes(q);
+      const hitCategory =
+        selectedCategory === 'all' || p.category === selectedCategory;
+      return hitSearch && hitCategory;
     });
   }, [platforms, searchQuery, selectedCategory]);
 
-  const statsSummary = useMemo(() => {
-    const total = platforms.length;
-    const nativeCount = platforms.filter((p) => p.nativeApiIntegration).length;
-    const autofillCount = platforms.filter((p) => p.autofillSupport === 'full').length;
-    const otpCount = platforms.filter((p) => p.otpSupport).length;
-    return { total, nativeCount, autofillCount, otpCount };
-  }, [platforms]);
-
-  if (loading) {
-    return (
-      <div className="flex flex-col items-center justify-center py-24 space-y-3">
-        <RefreshCw className="w-6 h-6 animate-spin text-zinc-400" />
-        <span className="text-xs font-semibold text-zinc-500">Loading WITHUS Platform Ecosystem...</span>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="flex items-center gap-3 p-4 rounded-lg bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-800">
-        <XCircle className="w-5 h-5 text-red-500 flex-shrink-0" />
-        <span className="text-xs font-semibold text-red-600 dark:text-red-400">{error}</span>
-      </div>
-    );
+  if (loading && !platforms.length) {
+    return <SuperAdminLoadingBlock label="Loading WITHUS 12-platform ecosystem..." />;
   }
 
   return (
     <div className="space-y-6">
-      {/* Top Stat Summary Grid */}
+      {error && <SuperAdminErrorBanner message={error} onRetry={fetchEcosystem} />}
+
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-4 rounded-lg space-y-1">
-          <div className="flex items-center justify-between text-zinc-500 dark:text-zinc-400">
-            <span className="text-[10px] font-bold uppercase tracking-wider">Total Ecosystem</span>
-            <Layers className="w-4 h-4 text-zinc-400" />
-          </div>
-          <p className="text-2xl font-bold text-zinc-900 dark:text-zinc-100 font-number">{statsSummary.total}</p>
-          <p className="text-[10px] text-zinc-500 font-medium">Supported Vault platforms</p>
-        </div>
-
-        <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-4 rounded-lg space-y-1">
-          <div className="flex items-center justify-between text-purple-600 dark:text-purple-400">
-            <span className="text-[10px] font-bold uppercase tracking-wider">Native Integrations</span>
-            <Zap className="w-4 h-4 text-purple-500" />
-          </div>
-          <p className="text-2xl font-bold text-zinc-900 dark:text-zinc-100 font-number">{statsSummary.nativeCount}</p>
-          <p className="text-[10px] text-zinc-500 font-medium">API-level revocation ready</p>
-        </div>
-
-        <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-4 rounded-lg space-y-1">
-          <div className="flex items-center justify-between text-emerald-600 dark:text-emerald-400">
-            <span className="text-[10px] font-bold uppercase tracking-wider">Full Autofill</span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-          </div>
-          <p className="text-2xl font-bold text-zinc-900 dark:text-zinc-100 font-number">{statsSummary.autofillCount}</p>
-          <p className="text-[10px] text-zinc-500 font-medium">Instant extension login</p>
-        </div>
-
-        <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-4 rounded-lg space-y-1">
-          <div className="flex items-center justify-between text-indigo-600 dark:text-indigo-400">
-            <span className="text-[10px] font-bold uppercase tracking-wider">OTP Watchers</span>
-            <Shield className="w-4 h-4 text-indigo-500" />
-          </div>
-          <p className="text-2xl font-bold text-zinc-900 dark:text-zinc-100 font-number">{statsSummary.otpCount}</p>
-          <p className="text-[10px] text-zinc-500 font-medium">Automated 2FA verification</p>
-        </div>
+        <SuperAdminKpiCard
+          icon={Layers}
+          label="Official Platforms"
+          value={platforms.length}
+          sub="WITHUS_VAULT_PLATFORMS catalog"
+          tone="blue"
+        />
+        <SuperAdminKpiCard
+          icon={Zap}
+          label="Native API Providers"
+          value={platforms.filter((p) => p.nativeApiIntegration).length}
+          sub="OAuth + automated API revocation"
+          tone="purple"
+        />
+        <SuperAdminKpiCard
+          icon={CheckCircle2}
+          label="Full Autofill"
+          value={platforms.filter((p) => p.autofillSupport === 'full').length}
+          sub="Extension auto-fill + submit"
+          tone="green"
+        />
+        <SuperAdminKpiCard
+          icon={Shield}
+          label="Email OTP Supported"
+          value={platforms.filter((p) => p.otpSupport).length}
+          sub="Automated Gmail OTP relay"
+          tone="amber"
+        />
       </div>
 
-      {/* Info Banner */}
-      <div className="flex items-start gap-3.5 p-4 rounded-lg bg-blue-50/80 dark:bg-blue-950/20 border border-blue-200/80 dark:border-blue-800/50">
-        <Info className="w-4 h-4 text-blue-500 mt-0.5 flex-shrink-0" />
-        <div className="space-y-1 text-xs">
-          <p className="font-bold text-blue-900 dark:text-blue-300">
-            WITHUS Platform & Extension Ecosystem Architecture
-          </p>
-          <p className="text-blue-800 dark:text-blue-400 leading-relaxed text-[11px]">
-            Organisations store credentials in their Vault and issue Delegated Access Sessions to team members. The WITHUS browser extension handles automated field injection, credential submission, and 2FA verification.
-          </p>
-        </div>
-      </div>
-
-      {/* Controls Bar: Search & Category Chips */}
+      {/* Filters */}
       <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
-        {/* Search */}
         <div className="relative flex-1 max-w-sm">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#86868B]" />
           <input
             type="text"
-            placeholder="Search platforms, categories..."
+            placeholder="Search platform name, ID, or category..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full h-9 pl-9 pr-3 text-xs font-medium text-zinc-900 dark:text-zinc-100 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded focus:outline-none focus:ring-1 focus:ring-zinc-400 dark:focus:ring-zinc-600 placeholder:text-zinc-400"
+            className="w-full h-9 pl-9 pr-3 text-xs text-[#1D1D1F] dark:text-[#F5F5F7] bg-white dark:bg-[#1C1C1E] border border-[#E5E5EA] dark:border-[#38383A] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0071E3]/40"
           />
         </div>
-
-        {/* Category Pills */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
           {categories.map((cat) => (
             <button
               key={cat}
+              type="button"
               onClick={() => setSelectedCategory(cat)}
-              className={`px-3 py-1 text-xs font-semibold rounded whitespace-nowrap transition-colors capitalize ${
+              className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap transition-colors ${
                 selectedCategory === cat
-                  ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
-                  : 'bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-800'
+                  ? 'bg-[#0071E3] text-white shadow-sm'
+                  : 'bg-white dark:bg-[#1C1C1E] text-[#86868B] border border-[#E5E5EA] dark:border-[#2C2C2E] hover:text-[#1D1D1F] dark:hover:text-[#F5F5F7]'
               }`}
             >
               {cat === 'all' ? 'All Categories' : cat}
@@ -353,125 +294,132 @@ function PlatformEcosystemTab() {
         </div>
       </div>
 
-      {/* Platform Cards Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-        {filteredPlatforms.map((platform) => (
-          <div
-            key={platform.id}
-            className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg p-5 space-y-4 shadow-sm hover:border-zinc-300 dark:hover:border-zinc-700 transition-all group relative overflow-hidden"
-          >
-            {/* Header */}
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <PlatformBrandIcon platformId={platform.id} />
+      {filteredPlatforms.length === 0 ? (
+        <SuperAdminEmptyBlock
+          title="No matching platforms"
+          description="Adjust your search query or category filter."
+          icon={Search}
+        />
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {filteredPlatforms.map((p) => (
+            <SuperAdminCard key={p.id} className="p-5 flex flex-col justify-between gap-4">
+              <div className="space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <PlatformBrandIcon platformId={p.id} />
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+                        {p.name}
+                      </h3>
+                      <p className="text-[11px] text-[#86868B]">{p.category}</p>
+                    </div>
+                  </div>
+                  <SuperAdminBadge tone="neutral">{p.id}</SuperAdminBadge>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  <AutofillBadge level={p.autofillSupport} />
+                  {p.nativeApiIntegration ? (
+                    <SuperAdminBadge tone="purple">
+                      <Zap className="w-3 h-3" /> Native API
+                    </SuperAdminBadge>
+                  ) : (
+                    <SuperAdminBadge tone="neutral">
+                      <Key className="w-3 h-3" /> Vault Autofill
+                    </SuperAdminBadge>
+                  )}
+                  {p.otpSupport && (
+                    <SuperAdminBadge tone="blue">{p.otpType || 'OTP'}</SuperAdminBadge>
+                  )}
+                </div>
+
+                {p.limitations && (
+                  <p className="text-[11px] text-[#86868B] leading-relaxed bg-[#F5F5F7] dark:bg-[#2C2C2E]/60 p-2.5 rounded-lg">
+                    {p.limitations}
+                  </p>
+                )}
+              </div>
+
+              <div className="pt-3 border-t border-[#E5E5EA] dark:border-[#2C2C2E] grid grid-cols-4 gap-2 text-center">
                 <div>
-                  <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100 group-hover:text-black dark:group-hover:text-white transition-colors">
-                    {platform.name}
-                  </h3>
-                  <span className="text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
-                    {platform.category}
-                  </span>
+                  <p className="text-[10px] text-[#86868B]">Vaults</p>
+                  <p className="text-xs font-semibold font-number text-[#1D1D1F] dark:text-[#F5F5F7]">
+                    {p.vaultCount}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-[#86868B]">Orgs</p>
+                  <p className="text-xs font-semibold font-number text-[#1D1D1F] dark:text-[#F5F5F7]">
+                    {p.orgAdoptionCount}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-[#86868B]">Sessions</p>
+                  <p className="text-xs font-semibold font-number text-[#1D1D1F] dark:text-[#F5F5F7]">
+                    {p.activeSessionCount}/{p.totalSessionCount}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-[#86868B]">Live</p>
+                  <p className="text-xs font-semibold font-number text-[#34C759]">
+                    {p.activePresenceCount}
+                  </p>
                 </div>
               </div>
-              <NativeBadge supported={platform.nativeApiIntegration} />
-            </div>
-
-            {/* Badges */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <AutofillBadge level={platform.autofillSupport} />
-              {platform.otpSupport && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-indigo-500/10 text-indigo-700 dark:text-indigo-400 border border-indigo-500/20">
-                  <Shield className="w-3 h-3 text-indigo-500 flex-shrink-0" />
-                  {platform.otpType || 'OTP Watcher'}
-                </span>
-              )}
-            </div>
-
-            {/* Metrics Grid */}
-            <div className="grid grid-cols-3 gap-2 pt-3 border-t border-zinc-100 dark:border-zinc-800/80 text-center">
-              <div className="bg-zinc-50 dark:bg-zinc-800/40 p-2 rounded border border-zinc-100 dark:border-zinc-800">
-                <p className="text-[9px] font-bold text-zinc-500 uppercase tracking-wider mb-0.5">Connections</p>
-                <p className="text-xs">
-                  {platform.nativeApiIntegration && platform.integrationConnections !== null ? (
-                    <MetricValue value={platform.integrationConnections.active} />
-                  ) : (
-                    <MetricValue value={null} />
-                  )}
-                </p>
-              </div>
-
-              <div className="bg-zinc-50 dark:bg-zinc-800/40 p-2 rounded border border-zinc-100 dark:border-zinc-800">
-                <p className="text-[9px] font-bold text-zinc-500 uppercase tracking-wider mb-0.5">Sessions</p>
-                <p className="text-xs">
-                  {platform.nativeApiIntegration ? (
-                    <MetricValue value={platform.nativeSessionCount} />
-                  ) : (
-                    <MetricValue value={null} />
-                  )}
-                </p>
-              </div>
-
-              <div className="bg-zinc-50 dark:bg-zinc-800/40 p-2 rounded border border-zinc-100 dark:border-zinc-800">
-                <p className="text-[9px] font-bold text-zinc-500 uppercase tracking-wider mb-0.5">Presence</p>
-                <p className="text-xs">
-                  <MetricValue value={platform.activePresenceCount} />
-                </p>
-              </div>
-            </div>
-
-            {/* Limitations / Notes */}
-            {platform.limitations ? (
-              <div className="flex items-start gap-2 p-2.5 rounded bg-amber-500/10 border border-amber-500/20 text-amber-800 dark:text-amber-300">
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-500 mt-0.5 flex-shrink-0" />
-                <p className="text-[10px] leading-relaxed font-medium">{platform.limitations}</p>
-              </div>
-            ) : platform.analyticsNote ? (
-              <div className="flex items-start gap-2 p-2.5 rounded bg-zinc-100/70 dark:bg-zinc-800/60 border border-zinc-200/80 dark:border-zinc-700/60 text-zinc-500 dark:text-zinc-400">
-                <Info className="w-3.5 h-3.5 text-zinc-400 mt-0.5 flex-shrink-0" />
-                <p className="text-[10px] leading-relaxed font-medium">{platform.analyticsNote}</p>
-              </div>
-            ) : (
-              <div className="flex items-center gap-1.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Fully operational credential pipeline</span>
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
-
-      {filteredPlatforms.length === 0 && (
-        <div className="text-center py-12 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg space-y-2">
-          <Search className="w-8 h-8 mx-auto text-zinc-400" />
-          <p className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">No platforms match your criteria.</p>
-          <p className="text-[11px] text-zinc-500">Try adjusting your search query or category filter.</p>
+            </SuperAdminCard>
+          ))}
         </div>
       )}
     </div>
   );
 }
 
-// ─── Integration Connections Tab ──────────────────────────────────────────────
+interface IntegrationAuditRow {
+  id: string;
+  action: string;
+  createdAt: string;
+  organization?: { name?: string } | null;
+  actor?: { email?: string } | null;
+}
+
+interface IntegrationConnectionsResponse {
+  stats: IntegrationStat[];
+  recentActivity: IntegrationAuditRow[];
+}
 
 function IntegrationConnectionsTab() {
-  const [data, setData] = useState<any>(null);
+  const [data, setData] = useState<IntegrationConnectionsResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
 
-  const fetchData = useCallback(async () => {
-    setLoading(true);
+  const fetchStats = useCallback(async () => {
     try {
+      setLoading(true);
+      setError(null);
       const res = await superAdminApi.getPlatformStats();
       setData(res.data);
+    } catch (e: unknown) {
+      setError(getErrorMessage(e, 'Failed to load native integration stats.'));
     } finally {
       setLoading(false);
     }
   }, []);
 
-  useEffect(() => { fetchData(); }, [fetchData]);
+  useEffect(() => {
+    fetchStats();
+  }, [fetchStats]);
 
-  const stats: IntegrationStat[] = data?.stats || [];
-  const recentActivity: any[] = data?.recentActivity || [];
+  if (loading && !data) {
+    return <SuperAdminLoadingBlock label="Loading native integration metrics..." />;
+  }
+
+  const stats = data?.stats || [];
+  const recentActivity = data?.recentActivity || [];
+  const mostPopular15d = [...stats].sort((a, b) => b.sessions15d - a.sessions15d)[0];
+  const added15d = recentActivity.filter((e) => e.action === 'integration.connected').length;
+  const removed15d = recentActivity.filter((e) => e.action === 'integration.disconnected').length;
 
   const LIMIT = 10;
   const totalPages = Math.max(1, Math.ceil(recentActivity.length / LIMIT));
@@ -479,265 +427,187 @@ function IntegrationConnectionsTab() {
 
   return (
     <div className="space-y-6">
-      {/* Section Banner */}
-      <div className="flex items-start gap-3.5 p-4 rounded-lg bg-purple-50/80 dark:bg-purple-950/20 border border-purple-200/80 dark:border-purple-800/50">
-        <Zap className="w-4 h-4 text-purple-500 mt-0.5 flex-shrink-0" />
-        <div className="space-y-1 text-xs">
-          <p className="font-bold text-purple-900 dark:text-purple-300">
-            Native OAuth & API Integrations (4 Reference Providers)
-          </p>
-          <p className="text-purple-800 dark:text-purple-400 leading-relaxed text-[11px]">
-            These 4 reference providers support direct API-level OAuth connections. When a Delegated Access Session expires or is revoked, WITHUS communicates directly with the provider API to terminate active sessions.
-          </p>
-        </div>
+      {error && <SuperAdminErrorBanner message={error} onRetry={fetchStats} />}
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <SuperAdminKpiCard
+          icon={Zap}
+          label="Top Provider (15d)"
+          value={mostPopular15d?.provider || '—'}
+          sub={`${mostPopular15d?.sessions15d ?? 0} sessions in last 15d`}
+          tone="blue"
+        />
+        <SuperAdminKpiCard
+          icon={CheckCircle2}
+          label="Connected (15d)"
+          value={added15d}
+          sub="New integration connections"
+          tone="green"
+        />
+        <SuperAdminKpiCard
+          icon={Clock}
+          label="Disconnected (15d)"
+          value={removed15d}
+          sub="Manual disconnects"
+          tone="amber"
+        />
+        <SuperAdminKpiCard
+          icon={Activity}
+          label="Total Active Orgs"
+          value={stats.reduce((s, x) => s + x.orgs, 0)}
+          sub="Distinct orgs across 4 native providers"
+          tone="purple"
+        />
       </div>
 
-      {loading ? (
-        <div className="flex flex-col items-center justify-center py-16 space-y-2">
-          <RefreshCw className="w-5 h-5 animate-spin text-zinc-400" />
-          <span className="text-xs font-semibold text-zinc-500">Loading API connection metrics...</span>
-        </div>
-      ) : (
-        <>
-          {/* Platform Analytics Summary */}
-          {stats.length > 0 && (() => {
-            const mostPopular = [...stats].sort((a, b) => b.sessions - a.sessions)[0];
-            const leastUsed = [...stats].sort((a, b) => a.sessions - b.sessions)[0];
-            const added = recentActivity.filter((e) => e.action === 'integration.connected').length;
-            const removed = recentActivity.filter((e) => e.action === 'integration.disconnected').length;
-            return (
-              <div>
-                <p className="text-[10px] font-bold uppercase tracking-widest text-zinc-500 mb-3">Platform Analytics (15-Day Window)</p>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                  <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 space-y-1.5 shadow-sm">
-                    <p className="text-[9px] font-bold uppercase tracking-wider text-zinc-500">Most Popular</p>
-                    <p className="text-sm font-bold text-zinc-900 dark:text-zinc-100">{mostPopular?.provider || '—'}</p>
-                    <p className="text-[10px] text-zinc-400 font-number">{mostPopular?.sessions ?? 0} sessions</p>
-                  </div>
-                  <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 space-y-1.5 shadow-sm">
-                    <p className="text-[9px] font-bold uppercase tracking-wider text-zinc-500">Least Used</p>
-                    <p className="text-sm font-bold text-zinc-900 dark:text-zinc-100">{leastUsed?.provider || '—'}</p>
-                    <p className="text-[10px] text-zinc-400 font-number">{leastUsed?.sessions ?? 0} sessions</p>
-                  </div>
-                  <div className="bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/60 rounded-lg p-4 space-y-1.5 shadow-sm">
-                    <p className="text-[9px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">Platforms Added</p>
-                    <p className="text-xl font-bold text-emerald-700 dark:text-emerald-300 font-number">{added}</p>
-                    <p className="text-[10px] text-emerald-600/70 dark:text-emerald-500">Last 15 days</p>
-                  </div>
-                  <div className="bg-rose-50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-800/60 rounded-lg p-4 space-y-1.5 shadow-sm">
-                    <p className="text-[9px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400">Platforms Removed</p>
-                    <p className="text-xl font-bold text-rose-700 dark:text-rose-300 font-number">{removed}</p>
-                    <p className="text-[10px] text-rose-600/70 dark:text-rose-500">Last 15 days</p>
-                  </div>
-                </div>
-                {/* Connection Success Rate per provider */}
-                <div className="mt-4">
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-zinc-500 mb-3">Connection Success Rate by Provider</p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {stats.map((stat) => {
-                      const successRate = stat.total > 0 ? Math.round((stat.active / stat.total) * 100) : 100;
-                      return (
-                        <div key={stat.provider} className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 shadow-sm space-y-2">
-                          <div className="flex items-center justify-between">
-                            <p className="text-xs font-bold text-zinc-900 dark:text-zinc-100">{stat.provider}</p>
-                            <span className={`text-xs font-bold font-number ${successRate >= 80 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
-                              {successRate}%
-                            </span>
-                          </div>
-                          <div className="w-full h-1.5 bg-zinc-100 dark:bg-zinc-800 rounded-full overflow-hidden">
-                            <div
-                              className={`h-full rounded-full ${successRate >= 80 ? 'bg-emerald-500' : 'bg-rose-500'}`}
-                              style={{ width: `${successRate}%` }}
-                            />
-                          </div>
-                          <p className="text-[9px] text-zinc-400 font-number">{stat.active} active · {stat.failed} failed · {stat.total} total connections</p>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            );
-          })()}
-
-          {/* Provider Stats Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-            {stats.map((stat) => (
-              <div
-                key={stat.provider}
-                className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg p-5 space-y-3 shadow-sm hover:border-zinc-300 dark:hover:border-zinc-700 transition-all"
+      {/* Health Rates (excludes intentional disconnects) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {stats.map((stat) => (
+          <SuperAdminCard key={stat.provider} className="p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                {stat.provider}
+              </span>
+              <span
+                className={`text-xs font-semibold font-number ${
+                  stat.healthRate >= 80 ? 'text-[#34C759]' : 'text-[#FF3B30]'
+                }`}
               >
-                <div className="flex items-center gap-3">
-                  <NativeProviderIcon provider={stat.provider} />
-                  <div>
-                    <h4 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">{stat.provider}</h4>
-                    <p className="text-[10px] text-zinc-500 font-medium">{stat.total} total connections</p>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 pt-3 border-t border-zinc-100 dark:border-zinc-800/80 text-center">
-                  <div className="bg-emerald-500/10 border border-emerald-500/20 rounded p-1.5">
-                    <p className="text-[9px] font-bold text-emerald-700 dark:text-emerald-400 uppercase">Active</p>
-                    <p className="text-xs font-bold text-zinc-900 dark:text-zinc-100 font-number">{stat.active}</p>
-                  </div>
-
-                  <div className="bg-red-500/10 border border-red-500/20 rounded p-1.5">
-                    <p className="text-[9px] font-bold text-red-600 dark:text-red-400 uppercase">Failed</p>
-                    <p className="text-xs font-bold text-zinc-900 dark:text-zinc-100 font-number">{stat.failed}</p>
-                  </div>
-
-                  <div className="bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded p-1.5">
-                    <p className="text-[9px] font-bold text-zinc-500 uppercase">Sessions</p>
-                    <p className="text-xs font-bold text-zinc-900 dark:text-zinc-100 font-number">{stat.sessions}</p>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {/* Activity Table */}
-          {recentActivity.length > 0 && (
-            <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden shadow-sm space-y-0">
-              <div className="px-5 py-3 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-800/40 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Activity className="w-4 h-4 text-purple-500" />
-                  <h3 className="text-xs font-bold text-zinc-900 dark:text-zinc-100">
-                    Recent Integration Audit Logs
-                  </h3>
-                </div>
-                <span className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
-                  Total {recentActivity.length} events (Last 15 days)
-                </span>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-zinc-200 dark:divide-zinc-800">
-                  <thead className="bg-zinc-50/50 dark:bg-zinc-800/30">
-                    <tr>
-                      {['Action', 'Organisation', 'Actor', 'Timestamp'].map((h, i) => (
-                        <th
-                          key={h}
-                          className={`px-5 py-3 text-[11px] font-bold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider ${
-                            i === 3 ? 'text-right' : 'text-left'
-                          }`}
-                        >
-                          {h}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800 bg-white dark:bg-zinc-900">
-                    {paginatedActivity.map((e: any) => (
-                      <tr key={e.id} className="hover:bg-zinc-50/60 dark:hover:bg-zinc-800/40 transition-colors">
-                        <td className="px-5 py-3.5 whitespace-nowrap text-xs font-mono font-bold text-zinc-900 dark:text-zinc-100">
-                          {e.action}
-                        </td>
-                        <td className="px-5 py-3.5 whitespace-nowrap text-xs text-zinc-700 dark:text-zinc-300 font-medium">
-                          {e.organization?.name ?? '—'}
-                        </td>
-                        <td className="px-5 py-3.5 whitespace-nowrap text-xs font-mono text-zinc-700 dark:text-zinc-300">
-                          {e.actor?.email ?? '—'}
-                        </td>
-                        <td className="px-5 py-3.5 whitespace-nowrap text-xs text-zinc-800 dark:text-zinc-200 text-right font-number">
-                          {formatDate(e.createdAt)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Pagination */}
-              <div className="px-5 py-3 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between bg-zinc-50/50 dark:bg-zinc-800/30">
-                <p className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
-                  Page <span className="font-bold text-zinc-900 dark:text-zinc-100 font-number">{page}</span> of{' '}
-                  <span className="font-bold text-zinc-900 dark:text-zinc-100 font-number">{totalPages}</span>
-                </p>
-                <div className="flex gap-2">
-                  <button
-                    disabled={page <= 1}
-                    onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    className="px-3 py-1 text-xs font-semibold text-zinc-700 dark:text-zinc-200 bg-white dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded hover:bg-zinc-50 dark:hover:bg-zinc-700 disabled:opacity-40 transition-colors"
-                  >
-                    Previous
-                  </button>
-                  <button
-                    disabled={page >= totalPages}
-                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                    className="px-3 py-1 text-xs font-semibold text-zinc-700 dark:text-zinc-200 bg-white dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded hover:bg-zinc-50 dark:hover:bg-zinc-700 disabled:opacity-40 transition-colors"
-                  >
-                    Next
-                  </button>
-                </div>
-              </div>
+                {stat.healthRate}%
+              </span>
             </div>
-          )}
-        </>
+            <div className="w-full h-1.5 bg-[#F5F5F7] dark:bg-[#2C2C2E] rounded-full overflow-hidden">
+              <div
+                className={`h-full rounded-full ${
+                  stat.healthRate >= 80 ? 'bg-[#34C759]' : 'bg-[#FF3B30]'
+                }`}
+                style={{ width: `${stat.healthRate}%` }}
+              />
+            </div>
+            <div className="text-[11px] text-[#86868B] font-number flex justify-between">
+              <span>{stat.active} active · {stat.failed} error</span>
+              <span>{stat.orgs} orgs · {stat.sessions} total</span>
+            </div>
+          </SuperAdminCard>
+        ))}
+      </div>
+
+      <SuperAdminCard className="overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-[#E5E5EA] dark:border-[#2C2C2E] flex items-center justify-between">
+          <h2 className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+            Recent Integration Audit Activity (15 Days)
+          </h2>
+          <span className="text-xs text-[#86868B] font-number">
+            {recentActivity.length} events
+          </span>
+        </div>
+        {recentActivity.length === 0 ? (
+          <SuperAdminEmptyBlock title="No integration connection activity in last 15 days" />
+        ) : (
+          <>
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-[#E5E5EA] dark:divide-[#2C2C2E]">
+                <thead className="bg-[#F5F5F7]/70 dark:bg-[#2C2C2E]/50">
+                  <tr>
+                    {['Action', 'Organization', 'Actor', 'Timestamp'].map((h, i) => (
+                      <th
+                        key={h}
+                        className={`px-5 py-3 text-[11px] font-semibold text-[#86868B] uppercase tracking-wider ${
+                          i === 3 ? 'text-right' : 'text-left'
+                        }`}
+                      >
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E5E5EA] dark:divide-[#2C2C2E]">
+                  {paginatedActivity.map((e) => (
+                    <tr key={e.id}>
+                      <td className="px-5 py-3 text-xs font-mono font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                        {e.action}
+                      </td>
+                      <td className="px-5 py-3 text-xs text-[#86868B]">
+                        {e.organization?.name || '—'}
+                      </td>
+                      <td className="px-5 py-3 text-xs font-mono text-[#86868B]">
+                        {e.actor?.email || '—'}
+                      </td>
+                      <td className="px-5 py-3 text-xs text-[#86868B] text-right font-number">
+                        {formatDateTime(e.createdAt)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <SuperAdminPagination
+              page={page}
+              totalPages={totalPages}
+              onPageChange={setPage}
+            />
+          </>
+        )}
+      </SuperAdminCard>
+    </div>
+  );
+}
+
+function PlatformsContent() {
+  const searchParams = useSearchParams();
+  const isConnectionsTab = searchParams?.get('tab') === 'connections';
+
+  return (
+    <div className="max-w-7xl mx-auto space-y-6">
+      <SuperAdminPageHeader
+        eyebrow="WITHUS ECOSYSTEM"
+        title="WITHUS Platforms"
+        description={
+          isConnectionsTab
+            ? 'Native API/OAuth providers supporting automated delegated access revocation.'
+            : 'All 12 official WITHUS Vault & Extension platforms enriched with live DB metrics.'
+        }
+        actions={
+          <div className="flex items-center gap-1 p-1 bg-white dark:bg-[#1C1C1E] border border-[#E5E5EA] dark:border-[#2C2C2E] rounded-lg shadow-sm">
+            <Link
+              href="/superadmin/platforms"
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors flex items-center gap-1.5 ${
+                !isConnectionsTab
+                  ? 'bg-[#0071E3] text-white shadow-sm'
+                  : 'text-[#86868B] hover:text-[#1D1D1F] dark:hover:text-[#F5F5F7]'
+              }`}
+            >
+              <Puzzle className="w-3.5 h-3.5" />
+              Ecosystem (12)
+            </Link>
+            <Link
+              href="/superadmin/platforms?tab=connections"
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors flex items-center gap-1.5 ${
+                isConnectionsTab
+                  ? 'bg-[#0071E3] text-white shadow-sm'
+                  : 'text-[#86868B] hover:text-[#1D1D1F] dark:hover:text-[#F5F5F7]'
+              }`}
+            >
+              <Zap className="w-3.5 h-3.5" />
+              Native API (4)
+            </Link>
+          </div>
+        }
+      />
+
+      {isConnectionsTab ? (
+        <IntegrationConnectionsTab />
+      ) : (
+        <PlatformEcosystemTab />
       )}
     </div>
   );
 }
 
-// ─── Main Page ────────────────────────────────────────────────────────────────
-
 export default function SuperAdminPlatformsPage() {
-  const searchParams = useSearchParams();
-  const tab = searchParams?.get('tab');
-  const isConnectionsTab = tab === 'connections';
-
   return (
-    <div className="max-w-7xl mx-auto space-y-6">
-      {/* Page Header */}
-      <div className="pb-4 border-b border-zinc-200 dark:border-zinc-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100 flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 flex items-center justify-center shadow-sm">
-              <Puzzle className="w-4 h-4" />
-            </div>
-            WITHUS Platforms
-          </h1>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 font-medium">
-            {isConnectionsTab
-              ? 'Native API integrations — Vercel, GitHub, GoDaddy, Gmail. API-level delegation and session revocation.'
-              : '12 official WITHUS Vault & Extension platforms. Credential storage, delegated sessions, and extension autofill.'}
-          </p>
-        </div>
-
-        {/* Navigation Tabs */}
-        <div className="flex gap-1 p-1 bg-zinc-100 dark:bg-zinc-800/80 rounded-lg border border-zinc-200 dark:border-zinc-700/80 w-fit">
-          <a
-            href="/superadmin/platforms"
-            className={`px-4 py-1.5 text-xs font-bold rounded transition-all flex items-center gap-1.5 ${
-              !isConnectionsTab
-                ? 'bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-sm border border-zinc-200/80 dark:border-zinc-700'
-                : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5" />
-            Platform Ecosystem
-            <span className="ml-1 px-1.5 py-0.2 rounded text-[9px] font-bold bg-zinc-200 dark:bg-zinc-700 text-zinc-700 dark:text-zinc-300">
-              12 platforms
-            </span>
-          </a>
-          <a
-            href="/superadmin/platforms?tab=connections"
-            className={`px-4 py-1.5 text-xs font-bold rounded transition-all flex items-center gap-1.5 ${
-              isConnectionsTab
-                ? 'bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-sm border border-zinc-200/80 dark:border-zinc-700'
-                : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
-            }`}
-          >
-            <Zap className="w-3.5 h-3.5 text-purple-500" />
-            Integration Connections
-            <span className="ml-1 px-1.5 py-0.2 rounded text-[9px] font-bold bg-purple-100 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400">
-              4 native
-            </span>
-          </a>
-        </div>
-      </div>
-
-      {/* Tab Content */}
-      {isConnectionsTab ? <IntegrationConnectionsTab /> : <PlatformEcosystemTab />}
-    </div>
+    <Suspense fallback={<SuperAdminLoadingBlock label="Loading platforms..." />}>
+      <PlatformsContent />
+    </Suspense>
   );
 }

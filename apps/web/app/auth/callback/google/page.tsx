@@ -58,7 +58,12 @@ function GoogleCallbackContent() {
         refreshContext();
         const firstName = data.user.fullName?.split(' ')[0] || 'there';
         toast('success', isNewUser ? `Welcome to WithUs, ${firstName}!` : `Welcome back, ${firstName}!`);
-        router.replace(redirect);
+        const rawRedirect = searchParams.get('redirect');
+        const target =
+          sessionUser.isSuperAdmin && (!rawRedirect || redirect === '/dashboard')
+            ? '/superadmin'
+            : redirect;
+        router.replace(target);
       })
       .catch(() => {
         toast('error', 'Google sign-in could not be completed. Please try again.');

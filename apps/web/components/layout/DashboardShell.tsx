@@ -29,6 +29,7 @@ import {
   ArrowUpRight,
   ChevronDown,
   Check,
+  BookOpen,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useTheme } from 'next-themes';
@@ -286,6 +287,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         { name: 'Browser Extension', href: '/extension', icon: Puzzle, permission: null },
         { name: 'Integrations', href: '/settings/integrations', icon: Plug2, permission: null },
         { name: 'Audit Log', href: '/audit', icon: FileText, permission: 'AUDIT_READ' },
+        { name: 'User Guide', href: '/guide', icon: BookOpen, permission: null },
       ],
     },
     {
@@ -426,7 +428,9 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                 </p>
                 <p className="text-[10px] text-[#86868B] dark:text-[#8E8E93] font-medium flex items-center gap-1.5 mt-0.5 truncate">
                   <span className="w-1.5 h-1.5 rounded-full bg-[#34C759] flex-shrink-0" />
-                  <span className="capitalize">{role?.toLowerCase() || 'Owner'}</span>
+                  <span className="capitalize">
+                    {role?.toLowerCase() || (user?.isSuperAdmin ? 'Super Admin' : 'Member')}
+                  </span>
                   {user?.email && <span className="truncate opacity-80">· {user.email}</span>}
                 </p>
               </div>
@@ -605,6 +609,23 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-2.5 flex-shrink-0">
+            {user?.isSuperAdmin && (
+              <Link
+                href="/superadmin"
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0071E3]/10 text-[#0071E3] hover:bg-[#0071E3]/15 text-[11px] font-semibold transition-colors"
+                title="Open WITHUS Global Admin"
+              >
+                <Shield className="w-3 h-3" />
+                <span>Super Admin</span>
+              </Link>
+            )}
+            <Link
+              href="/guide"
+              className="w-8 h-8 rounded-lg border border-[#E5E5EA] dark:border-[#38383A] bg-white dark:bg-[#2C2C2E] text-[#1D1D1F] dark:text-[#F5F5F7] hover:bg-[#F5F5F7] dark:hover:bg-[#38383A] transition-colors flex items-center justify-center shadow-sm"
+              title="WITHUS User Guide"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-[#0071E3]" />
+            </Link>
             {/* Apple Theme Switcher Button */}
             {mounted && (
               <button

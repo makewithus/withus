@@ -4,544 +4,723 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { superAdminApi } from '../../lib/api/superadmin';
 import { SupportCard } from '../../components/common/SupportCard';
 import {
-  Users, Building2, Zap, Database, Activity, ShieldAlert, Loader2,
-  KeyRound, Server, Wifi, WifiOff, RefreshCw, CreditCard, TrendingDown, AlertCircle,
+  SuperAdminPageHeader,
+  SuperAdminCard,
+  SuperAdminKpiCard,
+  SuperAdminRefreshButton,
+  SuperAdminErrorBanner,
+  SuperAdminLoadingBlock,
+  formatInr,
+  getErrorMessage,
+} from '../../components/super-admin/SuperAdminUi';
+import {
+  Users,
+  Building2,
+  Database,
+  KeyRound,
+  Server,
+  Wifi,
+  WifiOff,
+  CreditCard,
+  AlertCircle,
   Calendar,
+  IndianRupee,
+  CheckSquare,
+  ShieldAlert,
 } from 'lucide-react';
 import {
-  LineChart, Line, BarChart, Bar, XAxis, YAxis, Tooltip,
-  ResponsiveContainer, CartesianGrid, Legend,
+  LineChart,
+  Line,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  ResponsiveContainer,
+  CartesianGrid,
 } from 'recharts';
-
-// ─── Types ──────────────────────────────────────────────────────────────────
 
 interface Overview {
   users: { total: number; active: number; newInPeriod: number; inactive: number };
   organizations: { total: number; active: number; newInPeriod: number; inactive: number };
-  vaults: { total: number };
+  vaults: { total: number; memberIsolated: number; orgShared: number };
   secrets: { total: number };
-  sessions: { active: number; pending: number; revoked: number; expired: number; total: number };
-  connections: { total: number; failed: number; healthy: number };
+  sessions: {
+    active: number;
+    pending: number;
+    revoked: number;
+    revokeFailed: number;
+    expired: number;
+    total: number;
+  };
+  approvals: {
+    pending: number;
+    approvedInPeriod: number;
+    rejectedInPeriod: number;
+  };
+  connections: { total: number; failed: number; disconnected: number; healthy: number };
   audit: { eventsLast7Days: number };
   topPlatforms: { provider: string; activeSessions: number }[];
-  billing: null;
+  billing: {
+    plans: {
+      freeOrgs: number;
+      proOrgs: number;
+      businessOrgs: number;
+      paidOrgs: number;
+      pendingOrgs: number;
+      pastDueOrgs: number;
+      cancelledOrgs: number;
+      expiredOrgs: number;
+    };
+    revenue: {
+      currency: string;
+      activeMrr: number;
+      activeArr: number;
+      collectedAllTime: number;
+      collectedInPeriod: number;
+      refundedInPeriod: number;
+      payingOrgsCount: number;
+      avgRevenuePerPayingOrg: number | null;
+    };
+    lifecycle: {
+      activationsInPeriod: number;
+      renewalsInPeriod: number;
+      cancellationsInPeriod: number;
+      expirationsInPeriod: number;
+      failedPaymentsInPeriod: number;
+      compliancePendingCount: number;
+    };
+  };
 }
 
 type TimeRange = 'today' | '7d' | '30d' | '3m' | '6m' | '1y' | 'custom';
 
 const TIME_RANGES: { label: string; value: TimeRange; days: number | null }[] = [
   { label: 'Today', value: 'today', days: 1 },
-  { label: '7 Days', value: '7d', days: 7 },
-  { label: '30 Days', value: '30d', days: 30 },
-  { label: '3 Months', value: '3m', days: 90 },
-  { label: '6 Months', value: '6m', days: 180 },
-  { label: '1 Year', value: '1y', days: 365 },
+  { label: '7D', value: '7d', days: 7 },
+  { label: '30D', value: '30d', days: 30 },
+  { label: '3M', value: '3m', days: 90 },
+  { label: '6M', value: '6m', days: 180 },
+  { label: '1Y', value: '1y', days: 365 },
   { label: 'Custom', value: 'custom', days: null },
 ];
 
-// ─── Components ──────────────────────────────────────────────────────────────
+interface GrowthSeries {
+  labels: string[];
+  orgs: number[];
+  users: number[];
+  sessions: number[];
+  auditEvents: number[];
+  revenue: number[];
+  activations: number[];
+}
 
-function StatCard({
-  icon: Icon, label, value, sub, accentBorder,
+interface TooltipPayloadItem {
+  name?: string;
+  value?: number | string;
+  color?: string;
+  dataKey?: string;
+}
+
+function CustomTooltip({
+  active,
+  payload,
+  label,
 }: {
-  icon: React.ElementType; label: string; value: React.ReactNode; sub?: string; accentBorder?: string;
+  active?: boolean;
+  payload?: TooltipPayloadItem[];
+  label?: string;
 }) {
-  return (
-    <div className="premium-card p-5 space-y-3 shadow-none relative overflow-hidden">
-      {accentBorder && <div className={`absolute top-0 left-0 right-0 h-[2px] ${accentBorder}`} />}
-      <div className="flex items-center justify-between">
-        <span className="text-[10px] font-bold text-premium-muted uppercase tracking-wider">{label}</span>
-        <div className="w-8 h-8 flex items-center justify-center bg-slate-100 dark:bg-zinc-800 border border-premium rounded-sm">
-          <Icon className="w-4 h-4 text-premium-main" />
-        </div>
-      </div>
-      <div>
-        <div className="text-3xl font-bold text-premium-main tracking-tight font-number">
-          {typeof value === 'number' ? value.toLocaleString() : value}
-        </div>
-        {sub && <div className="text-xs text-premium-muted font-medium mt-1">{sub}</div>}
-      </div>
-    </div>
-  );
-}
-
-function ComingSoonStatCard({ icon: Icon, label }: { icon: React.ElementType; label: string }) {
-  return (
-    <div className="premium-card p-5 space-y-3 shadow-none relative overflow-hidden border-dashed border-2 border-zinc-200 dark:border-zinc-700/60">
-      <div className="flex items-center justify-between">
-        <span className="text-[10px] font-bold text-premium-muted uppercase tracking-wider">{label}</span>
-        <div className="w-8 h-8 flex items-center justify-center bg-zinc-100 dark:bg-zinc-800 border border-dashed border-zinc-300 dark:border-zinc-700 rounded-sm">
-          <Icon className="w-4 h-4 text-zinc-400" />
-        </div>
-      </div>
-      <div>
-        <div className="text-xl font-bold text-zinc-400">—</div>
-        <span className="inline-block mt-1.5 text-[9px] font-bold uppercase tracking-widest px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800">
-          Coming Soon
-        </span>
-      </div>
-    </div>
-  );
-}
-
-// Custom tooltip for charts
-function CustomTooltip({ active, payload, label }: any) {
   if (!active || !payload?.length) return null;
   return (
-    <div className="premium-card p-3 shadow-lg text-xs border border-premium bg-premium-surface space-y-1">
-      <p className="font-bold text-premium-muted text-[10px]">{label}</p>
-      {payload.map((p: any) => (
-        <p key={p.name} style={{ color: p.color }} className="font-semibold">
-          {p.name}: {p.value}
+    <div className="bg-white dark:bg-[#1C1C1E] border border-[#E5E5EA] dark:border-[#2C2C2E] rounded-xl p-3 shadow-lg text-xs space-y-1">
+      <p className="font-semibold text-[#86868B] text-[10px]">{label}</p>
+      {payload.map((p, idx) => (
+        <p key={`${p.name}-${idx}`} style={{ color: p.color }} className="font-semibold">
+          {p.name}:{' '}
+          {p.dataKey === 'Revenue'
+            ? `₹${Number(p.value).toLocaleString('en-IN')}`
+            : p.value}
         </p>
       ))}
     </div>
   );
 }
 
-function ComingSoonChart({ title }: { title: string }) {
-  return (
-    <div className="premium-card p-6 flex flex-col items-center justify-center text-center space-y-2 min-h-[180px] border-dashed border-2 border-zinc-200 dark:border-zinc-700/60">
-      <div className="w-8 h-8 rounded-full bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center">
-        <Activity className="w-4 h-4 text-zinc-400" />
-      </div>
-      <p className="text-xs font-bold text-premium-main">{title}</p>
-      <span className="text-[9px] font-bold uppercase tracking-widest px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800">
-        Coming Soon — Billing Integration Required
-      </span>
-    </div>
-  );
-}
-
-// ─── Main Page ────────────────────────────────────────────────────────────────
-
 export default function SuperAdminOverview() {
   const [overview, setOverview] = useState<Overview | null>(null);
-  const [growthData, setGrowthData] = useState<any>(null);
+  const [growthData, setGrowthData] = useState<GrowthSeries | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [timeRange, setTimeRange] = useState<TimeRange>('30d');
-  // Custom date range state
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
 
-  const getDateRange = useCallback((range: TimeRange) => {
-    if (range === 'custom') {
-      const from = customFrom ? new Date(customFrom) : new Date(Date.now() - 30 * 86400000);
-      const to = customTo ? new Date(customTo + 'T23:59:59') : new Date();
-      const days = Math.max(1, Math.ceil((to.getTime() - from.getTime()) / 86400000));
-      return { from: from.toISOString(), to: to.toISOString(), days };
-    }
-    const now = new Date();
-    const days = TIME_RANGES.find((r) => r.value === range)?.days || 30;
-    const from = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
-    return { from: from.toISOString(), to: now.toISOString(), days };
-  }, [customFrom, customTo]);
+  const isCustomInvalid =
+    timeRange === 'custom' &&
+    Boolean(customFrom && customTo && customFrom > customTo);
 
-  const fetchData = useCallback(async (range: TimeRange) => {
-    if (range === 'custom' && (!customFrom || !customTo)) return; // wait for both dates
-    try {
-      setLoading(true);
-      setError(null);
-      const { from, to, days } = getDateRange(range);
-      const [overviewRes, growthRes] = await Promise.all([
-        superAdminApi.getOverview({ from, to }),
-        superAdminApi.getGrowthData(days),
-      ]);
-      setOverview(overviewRes.data);
-      setGrowthData(growthRes.data);
-    } catch (e: any) {
-      setError(e?.message || 'Failed to load platform overview.');
-    } finally {
-      setLoading(false);
-    }
-  }, [getDateRange, customFrom, customTo]);
+  const getDateRange = useCallback(
+    (range: TimeRange) => {
+      if (range === 'custom') {
+        const from = customFrom
+          ? new Date(`${customFrom}T00:00:00.000Z`)
+          : new Date(Date.now() - 30 * 86400000);
+        const to = customTo
+          ? new Date(`${customTo}T23:59:59.999Z`)
+          : new Date();
+        const days = Math.max(
+          1,
+          Math.ceil((to.getTime() - from.getTime()) / 86400000),
+        );
+        return { from: from.toISOString(), to: to.toISOString(), days };
+      }
+      const now = new Date();
+      const days = TIME_RANGES.find((r) => r.value === range)?.days || 30;
+      const from = new Date(now.getTime() - days * 86400000);
+      return { from: from.toISOString(), to: now.toISOString(), days };
+    },
+    [customFrom, customTo],
+  );
+
+  const fetchData = useCallback(
+    async (range: TimeRange) => {
+      if (range === 'custom' && (!customFrom || !customTo)) return;
+      if (range === 'custom' && customFrom > customTo) return;
+      try {
+        setLoading(true);
+        setError(null);
+        const { from, to, days } = getDateRange(range);
+        const [overviewRes, growthRes] = await Promise.all([
+          superAdminApi.getOverview({ from, to }),
+          superAdminApi.getGrowthData(
+            range === 'custom' ? { from, to, days } : { days },
+          ),
+        ]);
+        setOverview(overviewRes.data);
+        setGrowthData(growthRes.data);
+      } catch (e: unknown) {
+        setError(getErrorMessage(e, 'Failed to load platform overview.'));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [getDateRange, customFrom, customTo],
+  );
 
   useEffect(() => {
     if (timeRange !== 'custom') fetchData(timeRange);
   }, [fetchData, timeRange]);
 
-  // Trigger fetch when custom dates are both set
   useEffect(() => {
-    if (timeRange === 'custom' && customFrom && customTo) fetchData('custom');
+    if (
+      timeRange === 'custom' &&
+      customFrom &&
+      customTo &&
+      customFrom <= customTo
+    ) {
+      fetchData('custom');
+    }
   }, [customFrom, customTo, timeRange, fetchData]);
 
-  // Build chart data from growth response
-  const chartData = growthData
+  const chartData = growthData?.labels
     ? growthData.labels.map((date: string, i: number) => ({
-        date: date.slice(5), // Show MM-DD
-        Orgs: growthData.orgs[i],
-        Users: growthData.users[i],
-        Sessions: growthData.sessions[i],
-        Events: growthData.auditEvents[i],
+        date: date.slice(5),
+        Orgs: growthData.orgs?.[i] ?? 0,
+        Users: growthData.users?.[i] ?? 0,
+        Sessions: growthData.sessions?.[i] ?? 0,
+        Events: growthData.auditEvents?.[i] ?? 0,
+        Revenue: growthData.revenue?.[i] ?? 0,
+        Activations: growthData.activations?.[i] ?? 0,
       }))
     : [];
 
-  // Build Platform Usage chart data from topPlatforms
-  const platformChartData = overview?.topPlatforms?.map((p) => ({
-    name: p.provider,
-    Sessions: p.activeSessions,
-  })) ?? [];
+  const platformChartData =
+    overview?.topPlatforms?.map((p) => ({
+      name: p.provider,
+      Sessions: p.activeSessions,
+    })) ?? [];
 
   return (
-    <div className="max-w-7xl mx-auto space-y-8">
-      {/* Page Header + Time Filter */}
-      <div className="pb-4 border-b border-premium flex flex-col gap-3">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-bold tracking-tight text-premium-main">Platform Dashboard</h1>
-            <p className="text-xs text-premium-muted mt-0.5">
-              Real-time analytics across WITHUS. Billing-dependent metrics are marked as Coming Soon.
-            </p>
-          </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            {/* Time filter */}
-            <div className="flex items-center gap-1 bg-zinc-100 dark:bg-zinc-800 rounded p-1">
+    <div className="max-w-7xl mx-auto space-y-6">
+      <SuperAdminPageHeader
+        eyebrow="WITHUS PLATFORM TELEMETRY"
+        title="Platform Dashboard"
+        description="Live operational, billing, and security metrics derived directly from WITHUS production state."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-0.5 bg-white dark:bg-[#1C1C1E] border border-[#E5E5EA] dark:border-[#2C2C2E] rounded-lg p-1 shadow-sm">
               {TIME_RANGES.map((r) => (
                 <button
                   key={r.value}
+                  type="button"
                   onClick={() => setTimeRange(r.value)}
-                  className={`px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide rounded transition-colors ${
+                  className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors ${
                     timeRange === r.value
-                      ? 'bg-white dark:bg-zinc-700 text-premium-main shadow-sm'
-                      : 'text-zinc-500 hover:text-premium-main'
+                      ? 'bg-[#0071E3] text-white shadow-sm'
+                      : 'text-[#86868B] hover:text-[#1D1D1F] dark:hover:text-[#F5F5F7]'
                   }`}
                 >
                   {r.label}
                 </button>
               ))}
             </div>
-            <button
+            <SuperAdminRefreshButton
+              loading={loading}
               onClick={() => fetchData(timeRange)}
-              disabled={loading || (timeRange === 'custom' && (!customFrom || !customTo))}
-              className="flex items-center gap-1.5 premium-button-secondary py-1.5 px-3 text-xs font-semibold"
-            >
-              <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
-              Refresh
-            </button>
+            />
           </div>
-        </div>
+        }
+      />
 
-        {/* Custom date range picker — only shown when Custom is selected */}
-        {timeRange === 'custom' && (
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-3 border-t border-premium">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-700 dark:text-zinc-300 min-w-fit">
-              <Calendar className="w-3.5 h-3.5 text-zinc-400" />
-              <span>Custom Date Range:</span>
-            </div>
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">From:</span>
-                <input
-                  type="date"
-                  value={customFrom}
-                  onChange={(e) => setCustomFrom(e.target.value)}
-                  className="h-8 px-2 text-xs font-medium text-zinc-900 dark:text-zinc-100 bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700 rounded focus:outline-none focus:ring-1 focus:ring-zinc-400"
-                />
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">To:</span>
-                <input
-                  type="date"
-                  value={customTo}
-                  onChange={(e) => setCustomTo(e.target.value)}
-                  max={new Date().toISOString().split('T')[0]}
-                  className="h-8 px-2 text-xs font-medium text-zinc-900 dark:text-zinc-100 bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700 rounded focus:outline-none focus:ring-1 focus:ring-zinc-400"
-                />
-              </div>
-            </div>
-            {(!customFrom || !customTo) && (
-              <p className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">
-                Select both dates to load data
-              </p>
+      {/* Custom Date Range */}
+      {timeRange === 'custom' && (
+        <SuperAdminCard className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
+            <Calendar className="w-4 h-4 text-[#0071E3]" />
+            <span>Custom Date Range (UTC)</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-1.5 text-xs text-[#86868B]">
+              <span>From</span>
+              <input
+                type="date"
+                value={customFrom}
+                onChange={(e) => setCustomFrom(e.target.value)}
+                className="h-8 px-2.5 text-xs text-[#1D1D1F] dark:text-[#F5F5F7] bg-[#F5F5F7] dark:bg-[#2C2C2E] border border-[#E5E5EA] dark:border-[#38383A] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0071E3]/40"
+              />
+            </label>
+            <label className="flex items-center gap-1.5 text-xs text-[#86868B]">
+              <span>To</span>
+              <input
+                type="date"
+                value={customTo}
+                onChange={(e) => setCustomTo(e.target.value)}
+                max={new Date().toISOString().split('T')[0]}
+                className="h-8 px-2.5 text-xs text-[#1D1D1F] dark:text-[#F5F5F7] bg-[#F5F5F7] dark:bg-[#2C2C2E] border border-[#E5E5EA] dark:border-[#38383A] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0071E3]/40"
+              />
+            </label>
+            {isCustomInvalid && (
+              <span className="text-[11px] font-medium text-[#FF3B30]">
+                From date must be before To date
+              </span>
             )}
           </div>
-        )}
-      </div>
+        </SuperAdminCard>
+      )}
 
       {error && (
-        <div className="premium-card p-4 border-red-200 dark:border-red-900/50 bg-red-50/50 dark:bg-red-950/20 text-xs text-red-600 dark:text-red-400 flex items-center gap-2 font-semibold">
-          <ShieldAlert className="w-4 h-4 flex-shrink-0" /> {error}
-        </div>
+        <SuperAdminErrorBanner
+          message={error}
+          onRetry={() => fetchData(timeRange)}
+        />
       )}
 
       {loading && !overview ? (
-        <div className="flex items-center justify-center h-64 text-premium-muted text-xs font-semibold gap-2">
-          <Loader2 className="w-4 h-4 animate-spin text-premium-main" />
-          Loading platform analytics...
-        </div>
-      ) : (
+        <SuperAdminLoadingBlock label="Loading live platform metrics..." />
+      ) : !overview ? null : (
         <>
-          {/* ─── Row 1: All 12 KPI Cards — Available + Coming Soon ──────────── */}
-          <div>
-            <p className="text-[10px] font-bold uppercase tracking-widest text-premium-muted mb-4">Key Performance Indicators</p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-              {/* 🟢 AVAILABLE */}
-              <StatCard
-                icon={Building2}
-                label="Total Organisations"
-                value={overview?.organizations.total ?? 0}
-                sub={`${overview?.organizations.active} active · ${overview?.organizations.inactive} inactive`}
-                accentBorder="bg-blue-500"
-              />
-              <StatCard
-                icon={Building2}
-                label="Active Organisations"
-                value={overview?.organizations.active ?? 0}
-                sub={`${overview?.organizations.newInPeriod} new this period`}
-                accentBorder="bg-emerald-500"
-              />
-              <StatCard
-                icon={Users}
-                label="Total Users"
-                value={overview?.users.total ?? 0}
-                sub={`${overview?.users.active} active · ${overview?.users.inactive} inactive`}
-                accentBorder="bg-purple-500"
-              />
-              <StatCard
-                icon={Users}
-                label="Active Users"
-                value={overview?.users.active ?? 0}
-                sub={`${overview?.users.newInPeriod} new this period`}
-                accentBorder="bg-indigo-500"
-              />
-              <StatCard
-                icon={Building2}
-                label="New Organisations"
-                value={overview?.organizations.newInPeriod ?? 0}
-                sub="New in selected period"
-                accentBorder="bg-sky-500"
-              />
-              <StatCard
-                icon={Users}
-                label="New Users"
-                value={overview?.users.newInPeriod ?? 0}
-                sub="New in selected period"
-                accentBorder="bg-cyan-500"
-              />
-              <StatCard
-                icon={Wifi}
-                label="Platform Connections"
-                value={overview?.connections.total ?? 0}
-                sub={`${overview?.connections.healthy} healthy · ${overview?.connections.failed} failed`}
-                accentBorder="bg-teal-500"
-              />
-              <StatCard
-                icon={WifiOff}
-                label="Failed Connections"
-                value={overview?.connections.failed ?? 0}
-                sub="Integration connections in error state"
-                accentBorder="bg-red-500"
-              />
+          {/* Row 1: 12 Real KPI Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <SuperAdminKpiCard
+              icon={Building2}
+              label="Total Organizations"
+              value={overview.organizations.total}
+              sub={`${overview.organizations.active} active · ${overview.organizations.inactive} inactive`}
+              tone="blue"
+            />
+            <SuperAdminKpiCard
+              icon={Building2}
+              label="New Organizations"
+              value={overview.organizations.newInPeriod}
+              sub="Registered in selected period"
+              tone="green"
+            />
+            <SuperAdminKpiCard
+              icon={Users}
+              label="Total Users"
+              value={overview.users.total}
+              sub={`${overview.users.active} active · ${overview.users.inactive} inactive`}
+              tone="purple"
+            />
+            <SuperAdminKpiCard
+              icon={Users}
+              label="New Users"
+              value={overview.users.newInPeriod}
+              sub="Registered in selected period"
+              tone="blue"
+            />
 
-              {/* 🟡 COMING SOON — Billing-dependent */}
-              <ComingSoonStatCard icon={CreditCard} label="Free Organisations" />
-              <ComingSoonStatCard icon={CreditCard} label="Pro Organisations" />
-              <ComingSoonStatCard icon={TrendingDown} label="MRR" />
-              <ComingSoonStatCard icon={AlertCircle} label="Churned Organisations" />
-            </div>
+            <SuperAdminKpiCard
+              icon={CreditCard}
+              label="Free Tier Organizations"
+              value={overview.billing.plans.freeOrgs}
+              sub={`${overview.billing.plans.pendingOrgs} pending checkout · ${overview.billing.plans.expiredOrgs} expired`}
+              tone="neutral"
+            />
+            <SuperAdminKpiCard
+              icon={CreditCard}
+              label="Paid Tier Organizations"
+              value={overview.billing.plans.paidOrgs}
+              sub={`Pro: ${overview.billing.plans.proOrgs} · Business: ${overview.billing.plans.businessOrgs}`}
+              tone="green"
+            />
+            <SuperAdminKpiCard
+              icon={IndianRupee}
+              label="Active MRR"
+              value={formatInr(overview.billing.revenue.activeMrr)}
+              sub={`ARR: ${formatInr(overview.billing.revenue.activeArr)} · ${overview.billing.revenue.payingOrgsCount} paying orgs`}
+              tone="blue"
+            />
+            <SuperAdminKpiCard
+              icon={IndianRupee}
+              label="Collected Revenue (Period)"
+              value={formatInr(overview.billing.revenue.collectedInPeriod)}
+              sub={`All-time net: ${formatInr(overview.billing.revenue.collectedAllTime)}`}
+              tone="green"
+            />
+
+            <SuperAdminKpiCard
+              icon={Wifi}
+              label="Native Integrations"
+              value={overview.connections.total}
+              sub={`${overview.connections.healthy} active · ${overview.connections.failed} error`}
+              tone="blue"
+            />
+            <SuperAdminKpiCard
+              icon={WifiOff}
+              label="Billing / Integration Alerts"
+              value={
+                overview.connections.failed +
+                overview.billing.lifecycle.failedPaymentsInPeriod +
+                overview.billing.plans.pastDueOrgs
+              }
+              sub={`${overview.billing.plans.pastDueOrgs} past-due · ${overview.billing.lifecycle.failedPaymentsInPeriod} failed txns`}
+              tone={
+                overview.connections.failed +
+                  overview.billing.plans.pastDueOrgs >
+                0
+                  ? 'red'
+                  : 'neutral'
+              }
+            />
+            <SuperAdminKpiCard
+              icon={CheckSquare}
+              label="Pending Access Approvals"
+              value={overview.approvals.pending}
+              sub={`Period: ${overview.approvals.approvedInPeriod} approved · ${overview.approvals.rejectedInPeriod} rejected`}
+              tone={overview.approvals.pending > 0 ? 'amber' : 'neutral'}
+            />
+            <SuperAdminKpiCard
+              icon={AlertCircle}
+              label="Compliance Action Pending"
+              value={overview.billing.lifecycle.compliancePendingCount}
+              sub="Orgs awaiting Free-tier platform pick or cleanup"
+              tone={
+                overview.billing.lifecycle.compliancePendingCount > 0
+                  ? 'amber'
+                  : 'neutral'
+              }
+            />
           </div>
 
-          {/* ─── Row 2: Sessions + Vault/Secrets ─────────────────────────── */}
+          {/* Row 2: Sessions + Vaults & Top Platforms */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Session Lifecycle */}
-            <div className="space-y-3">
-              <p className="text-[10px] font-bold uppercase tracking-widest text-premium-muted">
-                Delegated Session Lifecycle
-              </p>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <SuperAdminCard className="p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                    Delegated Session Lifecycle
+                  </h2>
+                  <p className="text-[11px] text-[#86868B] mt-0.5">
+                    {overview.sessions.total.toLocaleString()} total delegated sessions recorded
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                 {[
-                  { label: 'Active', value: overview?.sessions.active ?? 0, dot: 'bg-emerald-500', text: 'text-emerald-600 dark:text-emerald-400', note: 'Currently delegated' },
-                  { label: 'Pending', value: overview?.sessions.pending ?? 0, dot: 'bg-amber-500', text: 'text-amber-600 dark:text-amber-400', note: 'Awaiting approval' },
-                  { label: 'Revoked', value: overview?.sessions.revoked ?? 0, dot: 'bg-red-500', text: 'text-red-600 dark:text-red-400', note: 'Manual revocation' },
-                  { label: 'Expired', value: overview?.sessions.expired ?? 0, dot: 'bg-slate-400', text: 'text-slate-500 dark:text-slate-400', note: 'TTL lapsed' },
+                  {
+                    label: 'Active',
+                    value: overview.sessions.active,
+                    dot: 'bg-[#34C759]',
+                    text: 'text-[#248A3D] dark:text-[#30D158]',
+                  },
+                  {
+                    label: 'Pending',
+                    value: overview.sessions.pending,
+                    dot: 'bg-[#FF9500]',
+                    text: 'text-[#C93400] dark:text-[#FF9F0A]',
+                  },
+                  {
+                    label: 'Revoked',
+                    value: overview.sessions.revoked,
+                    dot: 'bg-[#FF3B30]',
+                    text: 'text-[#D70015] dark:text-[#FF453A]',
+                  },
+                  {
+                    label: 'Revoke Failed',
+                    value: overview.sessions.revokeFailed,
+                    dot: 'bg-[#FF9500]',
+                    text: 'text-[#FF3B30]',
+                  },
+                  {
+                    label: 'Expired',
+                    value: overview.sessions.expired,
+                    dot: 'bg-[#86868B]',
+                    text: 'text-[#86868B]',
+                  },
                 ].map((s) => (
-                  <div key={s.label} className="premium-card p-4 shadow-none space-y-1">
+                  <div
+                    key={s.label}
+                    className="p-3 rounded-xl bg-[#F5F5F7] dark:bg-[#2C2C2E]/70 border border-[#E5E5EA] dark:border-[#38383A] space-y-1"
+                  >
                     <div className="flex items-center justify-between">
-                      <span className={`text-[10px] font-bold uppercase tracking-wider ${s.text}`}>{s.label}</span>
-                      <span className={`w-2 h-2 rounded-full ${s.dot}`} />
+                      <span
+                        className={`text-[10px] font-semibold uppercase tracking-wider ${s.text}`}
+                      >
+                        {s.label}
+                      </span>
+                      <span className={`w-1.5 h-1.5 rounded-full ${s.dot}`} />
                     </div>
-                    <div className="text-2xl font-bold text-premium-main font-number">{s.value}</div>
-                    <p className="text-[10px] text-premium-muted">{s.note}</p>
+                    <div className="text-xl font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] font-number">
+                      {s.value}
+                    </div>
                   </div>
                 ))}
               </div>
-            </div>
+            </SuperAdminCard>
 
-            {/* Vault & Secrets + Audit */}
-            <div className="space-y-3">
-              <p className="text-[10px] font-bold uppercase tracking-widest text-premium-muted">
-                Credential & Audit Summary
-              </p>
+            <div className="space-y-4">
               <div className="grid grid-cols-3 gap-3">
-                <div className="premium-card p-4 shadow-none space-y-1">
-                  <div className="flex items-center gap-1.5">
-                    <Database className="w-3.5 h-3.5 text-zinc-400" />
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-premium-muted">Vaults</span>
+                <SuperAdminCard className="p-4 space-y-1">
+                  <div className="flex items-center gap-1.5 text-[#86868B]">
+                    <Database className="w-3.5 h-3.5" />
+                    <span className="text-[11px] font-medium">Vaults</span>
                   </div>
-                  <div className="text-2xl font-bold text-premium-main font-number">{overview?.vaults.total ?? 0}</div>
-                </div>
-                <div className="premium-card p-4 shadow-none space-y-1">
-                  <div className="flex items-center gap-1.5">
-                    <KeyRound className="w-3.5 h-3.5 text-zinc-400" />
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-premium-muted">Secrets</span>
+                  <div className="text-2xl font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] font-number">
+                    {overview.vaults.total}
                   </div>
-                  <div className="text-2xl font-bold text-premium-main font-number">{overview?.secrets.total ?? 0}</div>
-                </div>
-                <div className="premium-card p-4 shadow-none space-y-1">
-                  <div className="flex items-center gap-1.5">
-                    <Activity className="w-3.5 h-3.5 text-zinc-400" />
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-premium-muted">Events (7d)</span>
+                  <p className="text-[10px] text-[#86868B]">
+                    {overview.vaults.memberIsolated} member-isolated
+                  </p>
+                </SuperAdminCard>
+                <SuperAdminCard className="p-4 space-y-1">
+                  <div className="flex items-center gap-1.5 text-[#86868B]">
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span className="text-[11px] font-medium">Secrets</span>
                   </div>
-                  <div className="text-2xl font-bold text-premium-main font-number">{overview?.audit.eventsLast7Days ?? 0}</div>
-                </div>
+                  <div className="text-2xl font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] font-number">
+                    {overview.secrets.total}
+                  </div>
+                  <p className="text-[10px] text-[#86868B]">Encrypted credentials</p>
+                </SuperAdminCard>
+                <SuperAdminCard className="p-4 space-y-1">
+                  <div className="flex items-center gap-1.5 text-[#86868B]">
+                    <ShieldAlert className="w-3.5 h-3.5" />
+                    <span className="text-[11px] font-medium">Audit (7d)</span>
+                  </div>
+                  <div className="text-2xl font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] font-number">
+                    {overview.audit.eventsLast7Days}
+                  </div>
+                  <p className="text-[10px] text-[#86868B]">Logged org events</p>
+                </SuperAdminCard>
               </div>
 
-              {/* Top Platforms */}
-              <div className="premium-card p-4 shadow-none space-y-2">
+              <SuperAdminCard className="p-4 space-y-2.5">
                 <div className="flex items-center gap-2">
-                  <Server className="w-3.5 h-3.5 text-zinc-400" />
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-premium-muted">Top Platforms by Active Sessions</span>
+                  <Server className="w-3.5 h-3.5 text-[#0071E3]" />
+                  <span className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                    Top Platforms by Active Sessions
+                  </span>
                 </div>
-                {!overview?.topPlatforms.length ? (
-                  <p className="text-[10px] text-premium-muted py-2">No active integration sessions.</p>
+                {!overview.topPlatforms.length ? (
+                  <p className="text-xs text-[#86868B] py-1">
+                    No active platform sessions right now.
+                  </p>
                 ) : (
                   <div className="space-y-1.5">
                     {overview.topPlatforms.map((p) => (
-                      <div key={p.provider} className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-premium-main">{p.provider}</span>
-                        <span className="text-[10px] font-bold text-premium-muted font-number">
-                          {p.activeSessions} session{p.activeSessions !== 1 ? 's' : ''}
+                      <div
+                        key={p.provider}
+                        className="flex items-center justify-between text-xs"
+                      >
+                        <span className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          {p.provider}
+                        </span>
+                        <span className="font-semibold text-[#86868B] font-number">
+                          {p.activeSessions} session
+                          {p.activeSessions !== 1 ? 's' : ''}
                         </span>
                       </div>
                     ))}
                   </div>
                 )}
-              </div>
+              </SuperAdminCard>
             </div>
           </div>
 
-          {/* ─── Row 3: Charts ────────────────────────────────────────────── */}
-          <div>
-            <p className="text-[10px] font-bold uppercase tracking-widest text-premium-muted mb-4">Analytics Charts</p>
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Organisation Growth */}
-              <div className="premium-card p-5 space-y-3">
-                <p className="text-[11px] font-bold text-premium-main uppercase tracking-wider">Organisation Growth</p>
-                {loading || !chartData.length ? (
-                  <div className="h-44 animate-pulse bg-zinc-100 dark:bg-zinc-800 rounded" />
-                ) : (
-                  <ResponsiveContainer width="100%" height={180}>
-                    <LineChart data={chartData}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,128,128,0.15)" />
-                      <XAxis dataKey="date" tick={{ fontSize: 9 }} tickLine={false} />
-                      <YAxis tick={{ fontSize: 9 }} tickLine={false} width={28} />
-                      <Tooltip content={<CustomTooltip />} />
-                      <Line type="monotone" dataKey="Orgs" stroke="#3b82f6" strokeWidth={2} dot={false} />
-                    </LineChart>
-                  </ResponsiveContainer>
-                )}
-              </div>
+          {/* Row 3: Real Charts */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <SuperAdminCard className="p-5 space-y-3">
+              <p className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                Organization Growth
+              </p>
+              {loading || !chartData.length ? (
+                <div className="h-44 animate-pulse bg-[#F5F5F7] dark:bg-[#2C2C2E] rounded-lg" />
+              ) : (
+                <ResponsiveContainer width="100%" height={180}>
+                  <LineChart data={chartData}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,128,128,0.15)" />
+                    <XAxis dataKey="date" tick={{ fontSize: 10 }} tickLine={false} />
+                    <YAxis tick={{ fontSize: 10 }} tickLine={false} width={28} />
+                    <Tooltip content={<CustomTooltip />} />
+                    <Line
+                      type="monotone"
+                      dataKey="Orgs"
+                      stroke="#0071E3"
+                      strokeWidth={2}
+                      dot={false}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              )}
+            </SuperAdminCard>
 
-              {/* User Growth */}
-              <div className="premium-card p-5 space-y-3">
-                <p className="text-[11px] font-bold text-premium-main uppercase tracking-wider">User Growth</p>
-                {loading || !chartData.length ? (
-                  <div className="h-44 animate-pulse bg-zinc-100 dark:bg-zinc-800 rounded" />
-                ) : (
-                  <ResponsiveContainer width="100%" height={180}>
-                    <LineChart data={chartData}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,128,128,0.15)" />
-                      <XAxis dataKey="date" tick={{ fontSize: 9 }} tickLine={false} />
-                      <YAxis tick={{ fontSize: 9 }} tickLine={false} width={28} />
-                      <Tooltip content={<CustomTooltip />} />
-                      <Line type="monotone" dataKey="Users" stroke="#8b5cf6" strokeWidth={2} dot={false} />
-                    </LineChart>
-                  </ResponsiveContainer>
-                )}
-              </div>
+            <SuperAdminCard className="p-5 space-y-3">
+              <p className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                User Growth
+              </p>
+              {loading || !chartData.length ? (
+                <div className="h-44 animate-pulse bg-[#F5F5F7] dark:bg-[#2C2C2E] rounded-lg" />
+              ) : (
+                <ResponsiveContainer width="100%" height={180}>
+                  <LineChart data={chartData}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,128,128,0.15)" />
+                    <XAxis dataKey="date" tick={{ fontSize: 10 }} tickLine={false} />
+                    <YAxis tick={{ fontSize: 10 }} tickLine={false} width={28} />
+                    <Tooltip content={<CustomTooltip />} />
+                    <Line
+                      type="monotone"
+                      dataKey="Users"
+                      stroke="#AF52DE"
+                      strokeWidth={2}
+                      dot={false}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              )}
+            </SuperAdminCard>
 
-              {/* Platform Usage — real data from active sessions per provider */}
-              <div className="premium-card p-5 space-y-3">
-                <div>
-                  <p className="text-[11px] font-bold text-premium-main uppercase tracking-wider">Platform Usage</p>
-                  <p className="text-[9px] text-premium-muted mt-0.5">Active delegated sessions by integration provider</p>
+            <SuperAdminCard className="p-5 space-y-3">
+              <div>
+                <p className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                  Collected Revenue (INR)
+                </p>
+                <p className="text-[11px] text-[#86868B]">
+                  Net confirmed HDFC payments per day
+                </p>
+              </div>
+              {loading || !chartData.length ? (
+                <div className="h-44 animate-pulse bg-[#F5F5F7] dark:bg-[#2C2C2E] rounded-lg" />
+              ) : (
+                <ResponsiveContainer width="100%" height={180}>
+                  <BarChart data={chartData}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,128,128,0.15)" />
+                    <XAxis dataKey="date" tick={{ fontSize: 10 }} tickLine={false} />
+                    <YAxis tick={{ fontSize: 10 }} tickLine={false} width={40} />
+                    <Tooltip content={<CustomTooltip />} />
+                    <Bar dataKey="Revenue" fill="#34C759" radius={[3, 3, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
+            </SuperAdminCard>
+
+            <SuperAdminCard className="p-5 space-y-3">
+              <div>
+                <p className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                  Paid Plan Activations
+                </p>
+                <p className="text-[11px] text-[#86868B]">
+                  Confirmed Free → Pro / Business activations
+                </p>
+              </div>
+              {loading || !chartData.length ? (
+                <div className="h-44 animate-pulse bg-[#F5F5F7] dark:bg-[#2C2C2E] rounded-lg" />
+              ) : (
+                <ResponsiveContainer width="100%" height={180}>
+                  <BarChart data={chartData}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,128,128,0.15)" />
+                    <XAxis dataKey="date" tick={{ fontSize: 10 }} tickLine={false} />
+                    <YAxis tick={{ fontSize: 10 }} tickLine={false} width={28} />
+                    <Tooltip content={<CustomTooltip />} />
+                    <Bar dataKey="Activations" fill="#0071E3" radius={[3, 3, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
+            </SuperAdminCard>
+
+            <SuperAdminCard className="p-5 space-y-3">
+              <div>
+                <p className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                  Platform Usage
+                </p>
+                <p className="text-[11px] text-[#86868B]">
+                  Active delegated sessions resolved across all 12 platforms
+                </p>
+              </div>
+              {platformChartData.length === 0 ? (
+                <div className="h-44 flex items-center justify-center text-xs text-[#86868B]">
+                  No active sessions on any platform.
                 </div>
-                {loading || !overview ? (
-                  <div className="h-44 animate-pulse bg-zinc-100 dark:bg-zinc-800 rounded" />
-                ) : platformChartData.length === 0 ? (
-                  <div className="h-44 flex items-center justify-center">
-                    <p className="text-xs text-premium-muted">No active sessions on any platform.</p>
-                  </div>
-                ) : (
-                  <ResponsiveContainer width="100%" height={180}>
-                    <BarChart data={platformChartData} layout="vertical">
-                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,128,128,0.15)" horizontal={false} />
-                      <XAxis type="number" tick={{ fontSize: 9 }} tickLine={false} />
-                      <YAxis type="category" dataKey="name" tick={{ fontSize: 9 }} tickLine={false} width={56} />
-                      <Tooltip content={<CustomTooltip />} />
-                      <Bar dataKey="Sessions" fill="#06b6d4" radius={[0, 2, 2, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                )}
+              ) : (
+                <ResponsiveContainer width="100%" height={180}>
+                  <BarChart data={platformChartData} layout="vertical">
+                    <CartesianGrid
+                      strokeDasharray="3 3"
+                      stroke="rgba(128,128,128,0.15)"
+                      horizontal={false}
+                    />
+                    <XAxis type="number" tick={{ fontSize: 10 }} tickLine={false} />
+                    <YAxis
+                      type="category"
+                      dataKey="name"
+                      tick={{ fontSize: 10 }}
+                      tickLine={false}
+                      width={76}
+                    />
+                    <Tooltip content={<CustomTooltip />} />
+                    <Bar dataKey="Sessions" fill="#0071E3" radius={[0, 3, 3, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
+            </SuperAdminCard>
+
+            <SuperAdminCard className="p-5 space-y-3">
+              <div>
+                <p className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                  Security & Audit Activity
+                </p>
+                <p className="text-[11px] text-[#86868B]">
+                  Organization audit events recorded per day
+                </p>
               </div>
-
-              {/* Active vs Inactive Orgs */}
-              <div className="premium-card p-5 space-y-3">
-                <p className="text-[11px] font-bold text-premium-main uppercase tracking-wider">Active vs Inactive Organisations</p>
-                {loading || !overview ? (
-                  <div className="h-44 animate-pulse bg-zinc-100 dark:bg-zinc-800 rounded" />
-                ) : (
-                  <ResponsiveContainer width="100%" height={180}>
-                    <BarChart
-                      data={[
-                        { name: 'Active', value: overview.organizations.active },
-                        { name: 'Inactive', value: overview.organizations.inactive },
-                      ]}
-                    >
-                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,128,128,0.15)" />
-                      <XAxis dataKey="name" tick={{ fontSize: 10 }} tickLine={false} />
-                      <YAxis tick={{ fontSize: 9 }} tickLine={false} width={28} />
-                      <Tooltip content={<CustomTooltip />} />
-                      <Bar dataKey="value" fill="#10b981" radius={[2, 2, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                )}
-              </div>
-
-              {/* Audit / Security Activity */}
-              <div className="premium-card p-5 space-y-3">
-                <p className="text-[11px] font-bold text-premium-main uppercase tracking-wider">Security & Audit Activity</p>
-                {loading || !chartData.length ? (
-                  <div className="h-44 animate-pulse bg-zinc-100 dark:bg-zinc-800 rounded" />
-                ) : (
-                  <ResponsiveContainer width="100%" height={180}>
-                    <BarChart data={chartData}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,128,128,0.15)" />
-                      <XAxis dataKey="date" tick={{ fontSize: 9 }} tickLine={false} />
-                      <YAxis tick={{ fontSize: 9 }} tickLine={false} width={28} />
-                      <Tooltip content={<CustomTooltip />} />
-                      <Bar dataKey="Events" fill="#6366f1" radius={[2, 2, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                )}
-              </div>
-
-              {/* Free → Pro Conversion — Coming Soon (billing-dependent) */}
-              <ComingSoonChart title="Free → Pro Conversion — Billing Integration Required" />
-
-              {/* MRR Growth — Coming Soon */}
-              <ComingSoonChart title="MRR Growth — Billing Integration Required" />
-
-              {/* Org Churn — Coming Soon */}
-              <ComingSoonChart title="Organisation Churn — Billing Integration Required" />
-            </div>
-
-            {/* Support / Help Section */}
-            <div className="pt-4">
-              <SupportCard />
-            </div>
+              {loading || !chartData.length ? (
+                <div className="h-44 animate-pulse bg-[#F5F5F7] dark:bg-[#2C2C2E] rounded-lg" />
+              ) : (
+                <ResponsiveContainer width="100%" height={180}>
+                  <BarChart data={chartData}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,128,128,0.15)" />
+                    <XAxis dataKey="date" tick={{ fontSize: 10 }} tickLine={false} />
+                    <YAxis tick={{ fontSize: 10 }} tickLine={false} width={28} />
+                    <Tooltip content={<CustomTooltip />} />
+                    <Bar dataKey="Events" fill="#5E5CE6" radius={[3, 3, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
+            </SuperAdminCard>
           </div>
+
+          <SupportCard />
         </>
       )}
     </div>

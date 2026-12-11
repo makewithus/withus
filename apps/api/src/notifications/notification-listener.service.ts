@@ -30,12 +30,44 @@ export class NotificationListenerService {
     private readonly config: ConfigService,
     @Optional() private readonly prisma?: PrismaService,
   ) {
-    this.appUrl = this.config.get<string>('APP_URL') ?? 'http://localhost:3000';
+    this.appUrl = (
+      this.config.get<string>('APP_URL') ?? 'http://localhost:3000'
+    ).replace(/\/+$/, '');
   }
 
   @OnEvent('member.invited', { async: true })
   async handleMemberInvited(event: MemberInvitedEvent) {
     const inviteUrl = `${this.appUrl}/invite/${event.rawToken}`;
+    const guidePageUrl = `${this.appUrl}/guide?role=collaborator`;
+    const guidePdfUrl = `${this.appUrl}/downloads/WITHUS-User-Guide.pdf`;
+
+    let orgName: string | undefined;
+    let inviterLabel: string | undefined;
+
+    if (
+      this.prisma &&
+      typeof this.prisma.organization?.findUnique === 'function' &&
+      typeof this.prisma.user?.findUnique === 'function'
+    ) {
+      try {
+        const [org, inviter] = await Promise.all([
+          this.prisma.organization.findUnique({
+            where: { id: event.organizationId },
+            select: { name: true },
+          }),
+          event.inviterId
+            ? this.prisma.user.findUnique({
+                where: { id: event.inviterId },
+                select: { fullName: true, email: true },
+              })
+            : Promise.resolve(null),
+        ]);
+        orgName = org?.name ?? undefined;
+        inviterLabel = inviter?.fullName || inviter?.email || undefined;
+      } catch {
+        // Non-fatal: still deliver invite email even if optional context fails
+      }
+    }
 
     this.logger.log(
       `Sending invite email to ${event.email} for org ${event.organizationId}`,
@@ -43,9 +75,36 @@ export class NotificationListenerService {
 
     await this.mailer.send({
       to: event.email,
-      subject: 'You have been invited to join WITHUS',
-      html: this.buildInviteEmailHtml(inviteUrl, event.rawToken),
-      text: `You have been invited to join a WITHUS organization. Accept your invitation here: ${inviteUrl}\n\nThis link expires in 3 days.`,
+      subject: orgName
+        ? `You have been invited to join ${orgName} on WITHUS`
+        : 'You have been invited to join WITHUS',
+      html: this.buildInviteEmailHtml({
+        inviteUrl,
+        guidePageUrl,
+        guidePdfUrl,
+        rawToken: event.rawToken,
+        orgName,
+        inviterLabel,
+      }),
+      text: [
+        orgName && inviterLabel
+          ? `${inviterLabel} invited you to join ${orgName} on WITHUS.`
+          : orgName
+            ? `You have been invited to join ${orgName} on WITHUS.`
+            : 'You have been invited to join a WITHUS organization.',
+        '',
+        `Accept your invitation: ${inviteUrl}`,
+        '(This invitation link expires in 3 days.)',
+        '',
+        'New to WITHUS? Get started in 4 steps:',
+        '1. Click Accept Invitation above to create your WITHUS profile (or sign in).',
+        '2. Install the WithUs Vault Chrome extension: https://chromewebstore.google.com/detail/withus-vault/ecelghkaoeljmiljchcefnhchbcfmoge',
+        '3. Sign in to the extension with the same WITHUS credentials.',
+        '4. Open your assigned platform — WITHUS enters the login and email codes automatically.',
+        '',
+        `Interactive User Guide: ${guidePageUrl}`,
+        `Download PDF Guide (27 pages): ${guidePdfUrl}`,
+      ].join('\n'),
     });
   }
 
@@ -218,10 +277,33 @@ export class NotificationListenerService {
 </html>`;
   }
 
-  private buildInviteEmailHtml(inviteUrl: string, rawToken?: string): string {
+  private buildInviteEmailHtml(params: {
+    inviteUrl: string;
+    guidePageUrl: string;
+    guidePdfUrl: string;
+    rawToken?: string;
+    orgName?: string;
+    inviterLabel?: string;
+  }): string {
+    const {
+      inviteUrl,
+      guidePageUrl,
+      guidePdfUrl,
+      rawToken,
+      orgName,
+      inviterLabel,
+    } = params;
     const uniqueRef = rawToken
       ? rawToken.slice(-8)
       : Math.random().toString(36).slice(-6);
+    const safeOrgName = orgName ? this.escapeHtml(orgName) : null;
+    const safeInviter = inviterLabel ? this.escapeHtml(inviterLabel) : null;
+    const introHtml =
+      safeInviter && safeOrgName
+        ? `<strong style="color: #09090b;">${safeInviter}</strong> invited you to collaborate in <strong style="color: #09090b;">${safeOrgName}</strong> on WITHUS. Sign in to shared tools securely with zero raw password exposure.`
+        : safeOrgName
+          ? `You have been invited to collaborate in <strong style="color: #09090b;">${safeOrgName}</strong> on WITHUS. Sign in to shared tools securely with zero raw password exposure.`
+          : `You have been invited to collaborate on <strong style="color: #09090b;">WITHUS</strong>. Manage delegated credentials securely with zero raw password exposure.`;
 
     return `
 <!DOCTYPE html>
@@ -232,7 +314,7 @@ export class NotificationListenerService {
   <title>You've been invited to WITHUS</title>
 </head>
 <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 48px 16px; -webkit-font-smoothing: antialiased;">
-  <table width="100%" cellpadding="0" cellspacing="0" style="max-width: 480px; margin: 0 auto;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="max-width: 520px; margin: 0 auto;">
     <tr>
       <td style="background-color: #ffffff; padding: 40px 36px; border: 1px solid #e2e8f0; border-radius: 12px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.03);">
 
@@ -245,16 +327,16 @@ export class NotificationListenerService {
 
         <!-- Heading -->
         <h1 style="font-size: 20px; font-weight: 700; color: #09090b; margin: 0 0 10px 0; text-align: center; letter-spacing: -0.02em;">
-          You've been invited to join the team
+          ${safeOrgName ? `Join ${safeOrgName} on WITHUS` : "You've been invited to join the team"}
         </h1>
 
         <!-- Subheading -->
         <p style="font-size: 14px; color: #64748b; margin: 0 0 28px 0; text-align: center; line-height: 1.55; font-weight: 400;">
-          You have been invited to collaborate on <strong style="color: #09090b;">WITHUS</strong>. Manage delegated credentials securely with zero raw password exposure.
+          ${introHtml}
         </p>
 
         <!-- CTA Button -->
-        <div style="text-align: center; margin-bottom: 28px;">
+        <div style="text-align: center; margin-bottom: 24px;">
           <a href="${inviteUrl}" target="_blank" style="display: inline-block; background-color: #09090b; color: #ffffff; font-size: 14px; font-weight: 600; text-decoration: none; padding: 12px 28px; border-radius: 6px; border: 1px solid #09090b;">
             Accept Invitation &rarr;
           </a>
@@ -265,6 +347,27 @@ export class NotificationListenerService {
           <p style="font-size: 12px; color: #64748b; margin: 0; line-height: 1.5; font-weight: 500;">
             ⏳ This link expires in <strong>3 days</strong>.
           </p>
+        </div>
+
+        <!-- Onboarding User Guide & Quick Start -->
+        <div style="background-color: #f8fafc; padding: 18px 20px; margin-bottom: 24px; border: 1px solid #e2e8f0; border-radius: 10px;">
+          <p style="font-size: 12px; font-weight: 700; color: #09090b; margin: 0 0 8px 0; text-transform: uppercase; letter-spacing: 0.04em;">
+            How to Get Started (User Guide)
+          </p>
+          <p style="font-size: 12px; color: #475569; margin: 0 0 12px 0; line-height: 1.55;">
+            1. Click <strong>Accept Invitation</strong> to create your WITHUS profile (or sign in).<br />
+            2. Install the <a href="https://chromewebstore.google.com/detail/withus-vault/ecelghkaoeljmiljchcefnhchbcfmoge" target="_blank" style="color: #0071e3; text-decoration: underline;">WithUs Vault Chrome extension</a>.<br />
+            3. Sign in to the extension with the same WITHUS credentials.<br />
+            4. Open your assigned platform — WITHUS handles logins and email codes automatically.
+          </p>
+          <div style="text-align: center; padding-top: 4px;">
+            <a href="${guidePageUrl}" target="_blank" style="display: inline-block; background-color: #0071e3; color: #ffffff; font-size: 12px; font-weight: 600; text-decoration: none; padding: 9px 16px; border-radius: 6px; margin: 4px 4px;">
+              Open User Guide &rarr;
+            </a>
+            <a href="${guidePdfUrl}" target="_blank" style="display: inline-block; background-color: #ffffff; color: #09090b; font-size: 12px; font-weight: 600; text-decoration: none; padding: 9px 16px; border-radius: 6px; border: 1px solid #cbd5e1; margin: 4px 4px;">
+              Download PDF Guide
+            </a>
+          </div>
         </div>
 
         <!-- Link Fallback -->

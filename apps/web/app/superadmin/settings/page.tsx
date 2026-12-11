@@ -1,89 +1,207 @@
 'use client';
 
-import React from 'react';
-import { Settings, Shield, AlertCircle } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { superAdminApi } from '../../../lib/api/superadmin';
+import {
+  SuperAdminPageHeader,
+  SuperAdminCard,
+  SuperAdminBadge,
+  SuperAdminRefreshButton,
+  SuperAdminErrorBanner,
+  SuperAdminLoadingBlock,
+  getErrorMessage,
+} from '../../../components/super-admin/SuperAdminUi';
+import { Shield, Lock } from 'lucide-react';
 
-function SettingRow({ label, value, note }: { label: string; value: string; note?: string }) {
+function SettingRow({
+  label,
+  value,
+  note,
+}: {
+  label: string;
+  value: React.ReactNode;
+  note?: string;
+}) {
   return (
-    <div className="flex items-start justify-between py-3 border-b border-premium last:border-b-0">
+    <div className="flex items-start justify-between py-3.5 border-b border-[#E5E5EA] dark:border-[#2C2C2E] last:border-b-0 gap-4">
       <div>
-        <p className="text-xs font-semibold text-premium-main">{label}</p>
-        {note && <p className="text-[10px] text-premium-muted mt-0.5">{note}</p>}
+        <p className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+          {label}
+        </p>
+        {note && <p className="text-[11px] text-[#86868B] mt-0.5">{note}</p>}
       </div>
-      <span className="text-xs font-mono text-premium-muted ml-4 flex-shrink-0">{value}</span>
+      <div className="text-xs font-mono text-[#1D1D1F] dark:text-[#F5F5F7] text-right flex-shrink-0">
+        {value}
+      </div>
     </div>
   );
 }
 
+interface RuntimeSettingsResponse {
+  environment: string;
+  auth: {
+    jwtAccessTtl: string;
+    jwtRefreshTtl: string;
+    algorithm: string;
+    issuer: string;
+    invitationTtl: string;
+    maxOrgsPerUser: number;
+  };
+  rateLimiting: {
+    limit: number;
+    ttlSeconds: number;
+    backingStore: string;
+  };
+  security: {
+    encryptionAlgorithm: string;
+    corsOriginsCount: number;
+    corsConfigured: boolean;
+    platformAuditEnabled: boolean;
+  };
+  services: {
+    emailTransport: string;
+    hdfcConfigured: boolean;
+    hdfcEnvironment: string;
+    supportedPlatformsCount: number;
+    memoryHeapThresholdMb: number;
+  };
+}
+
 export default function SettingsPage() {
+  const [data, setData] = useState<RuntimeSettingsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const fetchSettings = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const res = await superAdminApi.getRuntimeSettings();
+      setData(res.data);
+    } catch (e: unknown) {
+      setError(getErrorMessage(e, 'Failed to load live server configuration.'));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchSettings();
+  }, [fetchSettings]);
+
   return (
-    <div className="space-y-8">
-      <div>
-        <h2 className="text-base font-bold text-premium-main flex items-center gap-2">
-          <Settings className="w-4 h-4" /> Platform Settings
-        </h2>
-        <p className="text-[11px] text-premium-muted mt-0.5">Read-only platform configuration. Write access requires a dedicated security review.</p>
-      </div>
+    <div className="max-w-5xl mx-auto space-y-6">
+      <SuperAdminPageHeader
+        eyebrow="ENVIRONMENT & SECURITY CONFIG"
+        title="Platform Settings"
+        description="Live non-secret runtime parameters reported directly by the WITHUS API server."
+        actions={<SuperAdminRefreshButton loading={loading} onClick={fetchSettings} />}
+      />
 
-      {/* Read-only notice */}
-      <div className="premium-card p-4 border border-zinc-200 dark:border-zinc-700 bg-zinc-50/50 dark:bg-zinc-900/20">
-        <div className="flex items-start gap-3">
-          <Shield className="w-4 h-4 text-zinc-400 mt-0.5 flex-shrink-0" />
-          <p className="text-[10px] text-premium-muted leading-relaxed">
-            Platform settings are read-only in Phase 1. Modifying rate limits, CORS origins, or other platform configuration requires a dedicated security review and will not be self-service in the Super Admin portal.
-          </p>
-        </div>
-      </div>
+      <SuperAdminCard className="p-4 flex items-start gap-3">
+        <Lock className="w-4 h-4 text-[#0071E3] mt-0.5 flex-shrink-0" />
+        <p className="text-xs text-[#86868B] leading-relaxed">
+          Security-critical boot parameters (CORS origins, rate limits, JWT signing keys, encryption keys, and gateway secrets) are environment-managed on Render to prevent API lockouts or split-brain configuration across instances.
+        </p>
+      </SuperAdminCard>
 
-      {/* Current Platform Config */}
-      <div>
-        <p className="text-[10px] font-bold uppercase tracking-widest text-premium-muted mb-4">Current Platform Configuration</p>
-        <div className="premium-card p-5">
-          <SettingRow label="Rate Limit — Requests per Window" value="100 requests / 60 seconds" note="Configured in app.module.ts ThrottlerModule" />
-          <SettingRow label="JWT Access Token TTL" value="15 minutes" note="Short-lived for security" />
-          <SettingRow label="JWT Refresh Token TTL" value="7 days" note="Rotated on each use (refresh token rotation)" />
-          <SettingRow label="Session Expiry Scheduler" value="Enabled" note="Expired sessions are automatically cleaned up" />
-          <SettingRow label="Credential Encryption" value="AES-256-GCM" note="Envelope encryption with MEK + DEK model" />
-          <SettingRow label="CORS" value="Configured" note="Controlled by CORS_ORIGIN env variable" />
-          <SettingRow label="Memory Heap Threshold" value="150 MB" note="Monitored via @nestjs/terminus health check" />
-          <SettingRow label="Platform Audit Logging" value="Enabled" note="All Super Admin actions are logged to PlatformAuditEvent" />
-        </div>
-      </div>
+      {error && (
+        <SuperAdminErrorBanner message={error} onRetry={fetchSettings} />
+      )}
 
-      {/* Writable settings — all coming soon */}
-      <div>
-        <p className="text-[10px] font-bold uppercase tracking-widest text-premium-muted mb-4">Configuration Controls</p>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {[
-            { title: 'Rate Limit Editor', desc: 'Adjust request rate limits per endpoint' },
-            { title: 'CORS Origin Manager', desc: 'Add or remove allowed CORS origins' },
-            { title: 'Session Policy Editor', desc: 'Configure session TTL, max reveals, expiry policy' },
-            { title: 'Notification Settings', desc: 'Configure alert thresholds and notification channels' },
-            { title: 'Audit Retention Policy', desc: 'Set audit event retention period' },
-            { title: 'Platform Feature Flags', desc: 'Enable or disable platform-level features' },
-          ].map((item) => (
-            <div key={item.title} className="premium-card p-4 flex items-start justify-between border-dashed border-2 border-zinc-200 dark:border-zinc-700/60">
-              <div>
-                <p className="text-xs font-semibold text-premium-main">{item.title}</p>
-                <p className="text-[10px] text-premium-muted mt-0.5">{item.desc}</p>
-              </div>
-              <span className="ml-3 flex-shrink-0 text-[9px] font-bold uppercase tracking-widest px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800">
-                Coming Soon
-              </span>
-            </div>
-          ))}
-        </div>
-      </div>
+      {loading && !data ? (
+        <SuperAdminLoadingBlock label="Inspecting live server configuration..." />
+      ) : !data ? null : (
+        <div className="space-y-6">
+          <SuperAdminCard className="p-5">
+            <h2 className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] pb-2 border-b border-[#E5E5EA] dark:border-[#2C2C2E] flex items-center gap-2">
+              <Shield className="w-4 h-4 text-[#0071E3]" /> Authentication & Session Policies
+            </h2>
+            <SettingRow
+              label="Runtime Environment"
+              value={<SuperAdminBadge tone="blue">{data.environment}</SuperAdminBadge>}
+              note="Active NODE_ENV reported by API"
+            />
+            <SettingRow
+              label="JWT Access Token TTL"
+              value={data.auth?.jwtAccessTtl}
+              note={`Signed via ${data.auth?.algorithm} (issuer: ${data.auth?.issuer})`}
+            />
+            <SettingRow
+              label="JWT Refresh Token TTL"
+              value={data.auth?.jwtRefreshTtl}
+              note="Single-session rotation per client type (web vs extension)"
+            />
+            <SettingRow
+              label="Organization Invitation TTL"
+              value={data.auth?.invitationTtl}
+              note={`Max ${data.auth?.maxOrgsPerUser} organizations per user`}
+            />
+          </SuperAdminCard>
 
-      {/* Security notice */}
-      <div className="premium-card p-4 border border-amber-200 dark:border-amber-800/60 bg-amber-50/60 dark:bg-amber-950/10">
-        <div className="flex items-start gap-3">
-          <AlertCircle className="w-4 h-4 text-amber-500 mt-0.5 flex-shrink-0" />
-          <p className="text-[10px] text-amber-700 dark:text-amber-400 leading-relaxed">
-            Platform configuration write access will require MFA confirmation, a full audit trail, and dedicated security review before being made available in the Super Admin portal.
-          </p>
+          <SuperAdminCard className="p-5">
+            <h2 className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] pb-2 border-b border-[#E5E5EA] dark:border-[#2C2C2E]">
+              Rate Limiting, CORS & Cryptography
+            </h2>
+            <SettingRow
+              label="Global Rate Limit"
+              value={`${data.rateLimiting?.limit} req / ${data.rateLimiting?.ttlSeconds}s`}
+              note={`Backing store: ${data.rateLimiting?.backingStore}`}
+            />
+            <SettingRow
+              label="Credential Encryption"
+              value={data.security?.encryptionAlgorithm}
+              note="Envelope encryption using per-secret DEK wrapped by server MEK"
+            />
+            <SettingRow
+              label="Allowed CORS Origins"
+              value={`${data.security?.corsOriginsCount} configured`}
+              note="Exact-origin allowlist from CORS_ORIGIN + extension origin prefix"
+            />
+            <SettingRow
+              label="Platform Audit Trail"
+              value={
+                <SuperAdminBadge tone="green">
+                  {data.security?.platformAuditEnabled ? 'Enabled' : 'Disabled'}
+                </SuperAdminBadge>
+              }
+              note="All Global Admin views & mutations logged to PlatformAuditEvent"
+            />
+          </SuperAdminCard>
+
+          <SuperAdminCard className="p-5">
+            <h2 className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] pb-2 border-b border-[#E5E5EA] dark:border-[#2C2C2E]">
+              Connected Infrastructure & Catalogs
+            </h2>
+            <SettingRow
+              label="Outbound Email Transport"
+              value={data.services?.emailTransport}
+              note="Used for password resets, invitations, and approval notifications"
+            />
+            <SettingRow
+              label="HDFC SmartGateway Billing"
+              value={
+                <SuperAdminBadge
+                  tone={data.services?.hdfcConfigured ? 'green' : 'amber'}
+                >
+                  {data.services?.hdfcEnvironment}
+                </SuperAdminBadge>
+              }
+              note="Recurring mandate checkout, HMAC verification & reconciliation schedulers"
+            />
+            <SettingRow
+              label="Official Vault Platform Catalog"
+              value={`${data.services?.supportedPlatformsCount} platforms`}
+              note="Authoritative catalog from WITHUS_VAULT_PLATFORMS"
+            />
+            <SettingRow
+              label="Terminus Memory Heap Limit"
+              value={`${data.services?.memoryHeapThresholdMb} MB`}
+              note="Live heap threshold monitored on /health & System Health"
+            />
+          </SuperAdminCard>
         </div>
-      </div>
+      )}
     </div>
   );
 }
