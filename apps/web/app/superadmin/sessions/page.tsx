@@ -13,6 +13,8 @@ import {
   SuperAdminLoadingBlock,
   SuperAdminEmptyBlock,
   SuperAdminPagination,
+  formatEnumLabel,
+  formatPlatformLabel,
   getErrorMessage,
 } from '../../../components/super-admin/SuperAdminUi';
 import {
@@ -321,7 +323,9 @@ export default function SuperAdminSessionsPage() {
                             <SuperAdminBadge
                               tone={s.resolvedPlatform ? 'blue' : 'neutral'}
                             >
-                              {s.resolvedPlatform || s.scope}
+                              {s.resolvedPlatform
+                                ? formatPlatformLabel(s.resolvedPlatform)
+                                : formatEnumLabel(s.scope)}
                             </SuperAdminBadge>
                             {s.vaultName && (
                               <span className="text-[11px] text-[#86868B]">
@@ -334,11 +338,11 @@ export default function SuperAdminSessionsPage() {
                           <div className="flex items-center gap-1.5 flex-wrap">
                             {s.permission === 'EXTENSION' ? (
                               <SuperAdminBadge tone="purple">
-                                <Puzzle className="w-3 h-3" /> EXTENSION
+                                <Puzzle className="w-3 h-3" /> Extension
                               </SuperAdminBadge>
                             ) : (
                               <SuperAdminBadge tone="blue">
-                                <Eye className="w-3 h-3" /> REVEAL
+                                <Eye className="w-3 h-3" /> Password Reveal
                               </SuperAdminBadge>
                             )}
                             {caps && caps.length > 0 && (
@@ -354,7 +358,7 @@ export default function SuperAdminSessionsPage() {
                         </td>
                         <td className="px-5 py-3.5 whitespace-nowrap text-xs">
                           <SuperAdminBadge tone={statusTone(s.status)}>
-                            {s.status}
+                            {formatEnumLabel(s.status)}
                           </SuperAdminBadge>
                         </td>
                         <td className="px-5 py-3.5 whitespace-nowrap text-xs text-[#86868B] font-number">

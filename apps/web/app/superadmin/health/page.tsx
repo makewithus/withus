@@ -14,6 +14,9 @@ import {
   SuperAdminLoadingBlock,
   SuperAdminEmptyBlock,
   SuperAdminPagination,
+  formatAuditAction,
+  formatEnumLabel,
+  formatPlatformLabel,
   getErrorMessage,
 } from '../../../components/super-admin/SuperAdminUi';
 import {
@@ -247,7 +250,7 @@ function HealthContent() {
                 icon={AlertTriangle}
                 label="Audit Failures (1h)"
                 value={data.errors.auditFailuresLastHour}
-                sub="integration.access_failed, payment review, abandoned"
+                sub="Failed integrations, payment reviews & abandoned grants"
                 tone={data.errors.auditFailuresLastHour > 0 ? 'red' : 'green'}
               />
               <SuperAdminKpiCard
@@ -261,14 +264,14 @@ function HealthContent() {
                 icon={AlertTriangle}
                 label="Failed Payments (24h)"
                 value={data.errors.failedPayments24h}
-                sub="HDFC Payment rows marked FAILED"
+                sub="Failed payment gateway transactions"
                 tone={data.errors.failedPayments24h > 0 ? 'amber' : 'green'}
               />
               <SuperAdminKpiCard
                 icon={Plug2}
                 label="Connections in Error"
                 value={data.errors.errorConnections}
-                sub="Native integrations reporting ERROR"
+                sub="Native integrations reporting an error"
                 tone={data.errors.errorConnections > 0 ? 'red' : 'green'}
               />
             </div>
@@ -329,17 +332,17 @@ function HealthContent() {
                           key={e.id}
                           className="hover:bg-[#F5F5F7]/60 dark:hover:bg-[#2C2C2E]/40 transition-colors"
                         >
-                          <td className="px-5 py-3.5 whitespace-nowrap text-xs font-mono font-semibold text-[#FF3B30]">
-                            {e.action}
+                          <td className="px-5 py-3.5 whitespace-nowrap text-xs font-semibold text-[#D70015] dark:text-[#FF453A]">
+                            {formatAuditAction(e.action)}
                           </td>
-                          <td className="px-5 py-3.5 whitespace-nowrap text-xs font-mono text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          <td className="px-5 py-3.5 whitespace-nowrap text-xs text-[#1D1D1F] dark:text-[#F5F5F7]">
                             {e.actor?.email || 'System'}
                           </td>
                           <td className="px-5 py-3.5 whitespace-nowrap text-xs text-[#86868B]">
                             {e.organization?.name || '—'}
                           </td>
                           <td className="px-5 py-3.5 whitespace-nowrap text-xs text-[#86868B]">
-                            {e.resourceType || '—'}
+                            {e.resourceType ? formatEnumLabel(e.resourceType) : '—'}
                           </td>
                           <td className="px-5 py-3.5 whitespace-nowrap text-xs text-[#86868B] text-right font-number">
                             {formatDateTime(e.createdAt)}
@@ -401,8 +404,8 @@ function HealthContent() {
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <StatusIcon status={data.database?.status} />
-                      <span className="text-sm font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] capitalize">
-                        {data.database?.status}
+                      <span className="text-sm font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                        {formatEnumLabel(data.database?.status)}
                       </span>
                     </div>
                     <SuperAdminBadge tone={statusTone(data.database?.status)}>
@@ -410,7 +413,7 @@ function HealthContent() {
                     </SuperAdminBadge>
                   </div>
                   <p className="text-[11px] text-[#86868B]">
-                    Live SELECT 1 roundtrip
+                    Live database connectivity probe
                   </p>
                 </SuperAdminCard>
 
@@ -439,8 +442,8 @@ function HealthContent() {
                   </div>
                   <p className="text-[11px] text-[#86868B]">
                     {data.redis?.configured
-                      ? 'Shared Throttler & Rate Limit Redis'
-                      : 'REDIS_URL unset — local memory mode'}
+                      ? 'Shared rate limit & session store'
+                      : 'Using local in-memory rate-limit store'}
                   </p>
                 </SuperAdminCard>
 
@@ -535,7 +538,7 @@ function HealthContent() {
                           className="hover:bg-[#F5F5F7]/60 dark:hover:bg-[#2C2C2E]/40 transition-colors"
                         >
                           <td className="px-5 py-3.5 text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                            {provider}
+                            {formatPlatformLabel(provider)}
                           </td>
                           <td className="px-5 py-3.5 text-xs font-semibold text-[#34C759] font-number">
                             {active}
@@ -548,7 +551,7 @@ function HealthContent() {
                           </td>
                           <td className="px-5 py-3.5 text-xs">
                             <SuperAdminBadge tone={statusTone(overall)}>
-                              {overall}
+                              {formatEnumLabel(overall)}
                             </SuperAdminBadge>
                           </td>
                         </tr>

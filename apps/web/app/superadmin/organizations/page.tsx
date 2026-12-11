@@ -13,6 +13,7 @@ import {
   SuperAdminLoadingBlock,
   SuperAdminEmptyBlock,
   SuperAdminPagination,
+  formatEnumLabel,
   getErrorMessage,
 } from '../../../components/super-admin/SuperAdminUi';
 import {
@@ -141,7 +142,7 @@ export default function SuperAdminOrgsPage() {
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#86868B]" />
             <input
               type="text"
-              placeholder="Search organization name, slug, or owner email..."
+              placeholder="Search organization name or owner email..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full h-9 pl-9 pr-3 text-xs text-[#1D1D1F] dark:text-[#F5F5F7] bg-[#F5F5F7] dark:bg-[#2C2C2E] border border-[#E5E5EA] dark:border-[#38383A] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0071E3]/40 placeholder:text-[#86868B]"
@@ -284,8 +285,8 @@ export default function SuperAdminOrgsPage() {
                               <p className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
                                 {org.name}
                               </p>
-                              <p className="text-[10px] font-mono text-[#86868B]">
-                                /{org.slug}
+                              <p className="text-[10px] text-[#86868B]">
+                                {org.slug}
                               </p>
                             </div>
                           </div>
@@ -297,7 +298,7 @@ export default function SuperAdminOrgsPage() {
                         </td>
                         <td className="px-5 py-3.5 whitespace-nowrap text-xs">
                           <SuperAdminBadge tone={planBadgeTone(effectivePlan)}>
-                            {effectivePlan}
+                            {formatEnumLabel(effectivePlan)}
                           </SuperAdminBadge>
                         </td>
                         <td className="px-5 py-3.5 whitespace-nowrap text-xs font-semibold text-center text-[#1D1D1F] dark:text-[#F5F5F7] font-number">

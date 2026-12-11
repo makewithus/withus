@@ -9,6 +9,7 @@ import {
   SuperAdminPageHeader,
   SuperAdminCard,
   SuperAdminKpiCard,
+  SuperAdminChartCard,
   SuperAdminBadge,
   SuperAdminRefreshButton,
   SuperAdminErrorBanner,
@@ -16,6 +17,8 @@ import {
   SuperAdminEmptyBlock,
   SuperAdminPagination,
   formatInr,
+  formatGatewayReason,
+  formatEnumLabel,
   getErrorMessage,
 } from '../../../components/super-admin/SuperAdminUi';
 import {
@@ -30,15 +33,6 @@ import {
   ExternalLink,
   RotateCcw,
 } from 'lucide-react';
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  ResponsiveContainer,
-  CartesianGrid,
-} from 'recharts';
 
 type TabKey = 'overview' | 'customers' | 'revenue' | 'churn';
 
@@ -210,12 +204,26 @@ function SubscriptionsContent() {
   }, [fetchData]);
 
   const summary = data?.summary;
-  const revenueSeries = (data?.revenueSeries || []).map((r) => ({
-    date: r.date.slice(5),
-    Revenue: r.revenue,
-    Activations: r.activations,
-    Cancellations: r.cancellations,
-  }));
+  const revenueSeries = (data?.revenueSeries || []).map((r) => {
+    const parsed = /^\d{4}-\d{2}-\d{2}$/.test(r.date)
+      ? new Date(`${r.date}T00:00:00Z`)
+      : null;
+    const axisLabel =
+      parsed && !Number.isNaN(parsed.getTime())
+        ? parsed.toLocaleDateString('en-GB', {
+            day: '2-digit',
+            month: 'short',
+            timeZone: 'UTC',
+          })
+        : r.date.slice(5);
+    return {
+      date: axisLabel,
+      fullDate: r.date,
+      Revenue: r.revenue,
+      Activations: r.activations,
+      Cancellations: r.cancellations,
+    };
+  });
   const customers = data?.customers?.data || [];
   const payments = data?.payments?.data || [];
   const churnList = data?.churnList || [];
@@ -322,46 +330,35 @@ function SubscriptionsContent() {
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <SuperAdminCard className="p-5 space-y-3">
-                  <div>
-                    <p className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                      30-Day Revenue Trend (INR)
-                    </p>
-                    <p className="text-[11px] text-[#86868B]">
-                      Net confirmed HDFC charges by day
-                    </p>
-                  </div>
-                  <ResponsiveContainer width="100%" height={200}>
-                    <BarChart data={revenueSeries}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,128,128,0.15)" />
-                      <XAxis dataKey="date" tick={{ fontSize: 10 }} tickLine={false} />
-                      <YAxis tick={{ fontSize: 10 }} tickLine={false} width={44} />
-                      <Tooltip />
-                      <Bar dataKey="Revenue" fill="#34C759" radius={[3, 3, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </SuperAdminCard>
+                <SuperAdminChartCard
+                  title="30-Day Revenue Trend (INR)"
+                  subtitle="Net confirmed payments received by day"
+                  data={revenueSeries}
+                  defaultType="bar"
+                  loading={loading}
+                  height={210}
+                  series={[
+                    {
+                      key: 'Revenue',
+                      label: 'Revenue',
+                      color: '#34C759',
+                      valueFormat: 'inr',
+                    },
+                  ]}
+                />
 
-                <SuperAdminCard className="p-5 space-y-3">
-                  <div>
-                    <p className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                      Subscription Lifecycle (30 Days)
-                    </p>
-                    <p className="text-[11px] text-[#86868B]">
-                      Activations vs cancellations recorded in audit events
-                    </p>
-                  </div>
-                  <ResponsiveContainer width="100%" height={200}>
-                    <BarChart data={revenueSeries}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,128,128,0.15)" />
-                      <XAxis dataKey="date" tick={{ fontSize: 10 }} tickLine={false} />
-                      <YAxis tick={{ fontSize: 10 }} tickLine={false} width={28} />
-                      <Tooltip />
-                      <Bar dataKey="Activations" fill="#0071E3" radius={[3, 3, 0, 0]} />
-                      <Bar dataKey="Cancellations" fill="#FF3B30" radius={[3, 3, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </SuperAdminCard>
+                <SuperAdminChartCard
+                  title="Subscription Lifecycle (30 Days)"
+                  subtitle="Plan activations vs cancellations recorded in audit logs"
+                  data={revenueSeries}
+                  defaultType="bar"
+                  loading={loading}
+                  height={210}
+                  series={[
+                    { key: 'Activations', label: 'Activations', color: '#0071E3' },
+                    { key: 'Cancellations', label: 'Cancellations', color: '#FF3B30' },
+                  ]}
+                />
               </div>
             </div>
           )}
@@ -374,7 +371,7 @@ function SubscriptionsContent() {
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#86868B]" />
                     <input
                       type="text"
-                      placeholder="Search organization, slug, or owner email..."
+                      placeholder="Search organization name or owner email..."
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
                       className="w-full h-9 pl-9 pr-3 text-xs text-[#1D1D1F] dark:text-[#F5F5F7] bg-[#F5F5F7] dark:bg-[#2C2C2E] border border-[#E5E5EA] dark:border-[#38383A] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0071E3]/40"
@@ -475,24 +472,26 @@ function SubscriptionsContent() {
                                 <p className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
                                   {c.name}
                                 </p>
-                                <p className="text-[11px] font-mono text-[#86868B]">
-                                  {c.ownerEmail || c.slug}
+                                <p className="text-[11px] text-[#86868B]">
+                                  {c.ownerEmail || `Handle: ${c.slug}`}
                                 </p>
                               </td>
                               <td className="px-5 py-3.5 whitespace-nowrap text-xs">
                                 <SuperAdminBadge tone={c.plan === 'FREE' ? 'neutral' : 'blue'}>
-                                  {c.plan}
-                                  {c.plan !== 'FREE' ? ` · ${c.billingCycle}` : ''}
+                                  {formatEnumLabel(c.plan)}
+                                  {c.plan !== 'FREE'
+                                    ? ` · ${formatEnumLabel(c.billingCycle)}`
+                                    : ''}
                                 </SuperAdminBadge>
                               </td>
                               <td className="px-5 py-3.5 whitespace-nowrap text-xs">
                                 <SuperAdminBadge tone={statusTone(c.status)}>
-                                  {c.status}
+                                  {formatEnumLabel(c.status)}
                                 </SuperAdminBadge>
                               </td>
                               <td className="px-5 py-3.5 whitespace-nowrap text-xs">
                                 <SuperAdminBadge tone={statusTone(c.complianceState)}>
-                                  {c.complianceState}
+                                  {formatEnumLabel(c.complianceState)}
                                 </SuperAdminBadge>
                               </td>
                               <td className="px-5 py-3.5 whitespace-nowrap text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] font-number">
@@ -548,7 +547,7 @@ function SubscriptionsContent() {
                   icon={Receipt}
                   label="Last 30 Days Collected"
                   value={formatInr(summary.collectedLast30d)}
-                  sub={`${data.payments.total} total payment rows in DB`}
+                  sub={`${data.payments.total} total payment transactions`}
                   tone="blue"
                 />
                 <SuperAdminKpiCard
@@ -629,12 +628,12 @@ function SubscriptionsContent() {
                               )}
                             </td>
                             <td className="px-5 py-3.5 whitespace-nowrap text-xs text-[#86868B]">
-                              {p.type}
+                              {formatEnumLabel(p.type)}
                             </td>
                             <td className="px-5 py-3.5 whitespace-nowrap text-xs">
                               <SuperAdminBadge>
-                                {p.subscription?.plan || '—'} ·{' '}
-                                {p.subscription?.billingCycle || '—'}
+                                {formatEnumLabel(p.subscription?.plan || '—')} ·{' '}
+                                {formatEnumLabel(p.subscription?.billingCycle || '—')}
                               </SuperAdminBadge>
                             </td>
                             <td className="px-5 py-3.5 whitespace-nowrap text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] font-number">
@@ -650,11 +649,14 @@ function SubscriptionsContent() {
                             </td>
                             <td className="px-5 py-3.5 whitespace-nowrap text-xs">
                               <SuperAdminBadge tone={statusTone(p.status)}>
-                                {p.status}
+                                {formatEnumLabel(p.status)}
                               </SuperAdminBadge>
                               {p.failureReason && (
-                                <p className="text-[10px] text-[#FF3B30] mt-0.5 max-w-[180px] truncate" title={p.failureReason}>
-                                  {p.failureReason}
+                                <p
+                                  className="text-[10px] text-[#FF3B30] mt-0.5 max-w-[210px] truncate"
+                                  title={formatGatewayReason(p.failureReason)}
+                                >
+                                  {formatGatewayReason(p.failureReason)}
                                 </p>
                               )}
                             </td>
@@ -743,28 +745,28 @@ function SubscriptionsContent() {
                               <p className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
                                 {c.name}
                               </p>
-                              <p className="text-[11px] font-mono text-[#86868B]">
-                                {c.ownerEmail || c.slug}
+                              <p className="text-[11px] text-[#86868B]">
+                                {c.ownerEmail || `Handle: ${c.slug}`}
                               </p>
                             </td>
                             <td className="px-5 py-3.5 whitespace-nowrap text-xs">
                               <div className="flex items-center gap-1.5">
-                                <SuperAdminBadge>{c.plan}</SuperAdminBadge>
+                                <SuperAdminBadge>{formatEnumLabel(c.plan)}</SuperAdminBadge>
                                 <SuperAdminBadge tone={statusTone(c.status)}>
-                                  {c.status}
+                                  {formatEnumLabel(c.status)}
                                 </SuperAdminBadge>
                               </div>
                             </td>
                             <td className="px-5 py-3.5 whitespace-nowrap text-xs">
                               <SuperAdminBadge tone={statusTone(c.complianceState)}>
-                                {c.complianceState}
+                                {formatEnumLabel(c.complianceState)}
                               </SuperAdminBadge>
                             </td>
                             <td className="px-5 py-3.5 whitespace-nowrap text-xs font-number text-[#1D1D1F] dark:text-[#F5F5F7]">
                               {c.failureCount}
                             </td>
                             <td className="px-5 py-3.5 text-xs text-[#86868B] max-w-xs truncate">
-                              {c.cancelReason || c.lastFailureReason || '—'}
+                              {formatGatewayReason(c.cancelReason || c.lastFailureReason)}
                             </td>
                             <td className="px-5 py-3.5 whitespace-nowrap text-right text-xs">
                               <Link

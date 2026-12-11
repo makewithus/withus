@@ -103,7 +103,7 @@ export class NotificationListenerService {
         '4. Open your assigned platform — WITHUS enters the login and email codes automatically.',
         '',
         `Interactive User Guide: ${guidePageUrl}`,
-        `Download PDF Guide (27 pages): ${guidePdfUrl}`,
+        `Download PDF Guide: ${guidePdfUrl}`,
       ].join('\n'),
     });
   }

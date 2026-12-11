@@ -353,7 +353,7 @@ export function DashboardSummary() {
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium text-[#1D1D1F] dark:text-[#F5F5F7] bg-white dark:bg-[#2C2C2E] border border-[#D2D2D7] dark:border-[#38383A] hover:bg-[#F5F5F7] dark:hover:bg-[#38383A] transition-colors shadow-sm"
           >
             <Download className="w-3.5 h-3.5 text-[#0071E3]" />
-            <span>PDF (27 Pages)</span>
+            <span>Download PDF</span>
           </a>
         </div>
       </div>

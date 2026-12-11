@@ -58,6 +58,103 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const PRESENCE_ACTIVE_WINDOW_MS = 90_000;
 const HEAP_THRESHOLD_MB = 150;
 
+const GATEWAY_CODE_LABELS: Record<string, string> = {
+  AUTHORIZATION_FAILED: 'Payment authorization failed',
+  AUTHENTICATION_FAILED: 'Bank authentication failed',
+  INSUFFICIENT_FUNDS: 'Insufficient funds',
+  CARD_EXPIRED: 'Card expired',
+  USER_DROPPED: 'Checkout cancelled before completion',
+  MANDATE_REVOKED: 'Auto-debit mandate revoked',
+  MISSING_MANDATORY_PARAMETER: 'Missing required payment gateway parameter',
+  INVALID_REQUEST: 'Invalid payment request',
+  GATEWAY_ERROR: 'Payment gateway error',
+  TIMEOUT: 'Payment gateway request timed out',
+};
+
+export function formatGatewayErrorSummary(
+  raw: string | null | undefined,
+): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const upperCode = trimmed.toUpperCase();
+  if (GATEWAY_CODE_LABELS[upperCode]) {
+    return GATEWAY_CODE_LABELS[upperCode];
+  }
+
+  const jsonStart = trimmed.indexOf('{');
+  if (jsonStart !== -1) {
+    try {
+      const parsed = JSON.parse(trimmed.slice(jsonStart)) as {
+        error_info?: {
+          code?: string;
+          user_message?: string;
+          developer_message?: string;
+          message?: string;
+          fields?: Array<{ field_name?: string; reason?: string }>;
+        };
+        message?: string;
+        error?: string;
+      };
+      const info = parsed?.error_info;
+      const fields = (info?.fields || [])
+        .map((f) => f.field_name?.replace(/_/g, ' ').trim())
+        .filter(Boolean);
+      const code = info?.code?.toUpperCase();
+      if (fields.length > 0 && code === 'MISSING_MANDATORY_PARAMETER') {
+        return `Payment gateway configuration issue: missing ${fields.join(', ')}`;
+      }
+      if (info?.user_message) return info.user_message;
+      if (code && GATEWAY_CODE_LABELS[code]) {
+        return fields.length > 0
+          ? `${GATEWAY_CODE_LABELS[code]} (${fields.join(', ')})`
+          : GATEWAY_CODE_LABELS[code];
+      }
+      if (
+        info?.developer_message ||
+        info?.message ||
+        parsed?.message ||
+        parsed?.error
+      ) {
+        return String(
+          info?.developer_message ||
+            info?.message ||
+            parsed?.message ||
+            parsed?.error,
+        );
+      }
+      return 'Payment gateway rejected the transaction';
+    } catch {
+      const codeMatch = trimmed.match(/"code"\s*:\s*"([A-Z0-9_]+)"/i);
+      const fieldMatch = trimmed.match(/"field_name"\s*:\s*"([^"]+)"/i);
+      const code = codeMatch?.[1]?.toUpperCase();
+      const field = fieldMatch?.[1]?.replace(/_/g, ' ').trim();
+      if (code === 'MISSING_MANDATORY_PARAMETER' && field) {
+        return `Payment gateway configuration issue: missing ${field}`;
+      }
+      if (code && GATEWAY_CODE_LABELS[code]) {
+        return field
+          ? `${GATEWAY_CODE_LABELS[code]} (${field})`
+          : GATEWAY_CODE_LABELS[code];
+      }
+      const userMsgMatch = trimmed.match(/"user_message"\s*:\s*"([^"]+)"/i);
+      if (userMsgMatch?.[1]) return userMsgMatch[1];
+      return 'Payment gateway error during transaction processing';
+    }
+  }
+
+  const cleaned = trimmed
+    .replace(
+      /\bHDFC API\s+(GET|POST|PUT|PATCH|DELETE)\s+\S+\s+returned\s+\d+:?\s*/gi,
+      'Payment gateway error: ',
+    )
+    .replace(/\bhttps?:\/\/\S+/gi, '')
+    .trim();
+
+  return cleaned || 'Gateway request failed';
+}
+
 @Injectable()
 export class SuperAdminService {
   constructor(
@@ -1308,9 +1405,10 @@ export class SuperAdminService {
           selectedPlatforms: sub?.selectedPlatforms ?? [],
           currentPeriodEnd: sub?.currentPeriodEnd ?? null,
           cancelledAt: sub?.cancelledAt ?? null,
-          cancelReason: sub?.cancelReason ?? null,
+          cancelReason: formatGatewayErrorSummary(sub?.cancelReason) ?? null,
           failureCount: sub?.failureCount ?? 0,
-          lastFailureReason: sub?.lastFailureReason ?? null,
+          lastFailureReason:
+            formatGatewayErrorSummary(sub?.lastFailureReason) ?? null,
           graceUntil: sub?.graceUntil ?? null,
           paymentsCount: sub?._count?.payments ?? 0,
         };
@@ -1422,7 +1520,10 @@ export class SuperAdminService {
         ),
       },
       payments: {
-        data: allPayments,
+        data: allPayments.map((p) => ({
+          ...p,
+          failureReason: formatGatewayErrorSummary(p.failureReason),
+        })),
         total: paymentTotalCount,
       },
       churnList,
@@ -1536,6 +1637,7 @@ export class SuperAdminService {
         where: { organization: { deletedAt: null } },
         select: {
           organizationId: true,
+          organization: { select: { name: true } },
           plan: true,
           status: true,
           cancelReason: true,
@@ -1629,6 +1731,7 @@ export class SuperAdminService {
     let pastDueOrgs = 0;
     const reasons: {
       orgId: string;
+      orgName: string;
       status: string;
       reason: string;
       at: Date;
@@ -1644,8 +1747,11 @@ export class SuperAdminService {
       if (s.cancelReason || s.lastFailureReason) {
         reasons.push({
           orgId: s.organizationId,
+          orgName: s.organization?.name || 'Organization',
           status: s.status,
-          reason: s.cancelReason || s.lastFailureReason || '',
+          reason:
+            formatGatewayErrorSummary(s.cancelReason || s.lastFailureReason) ||
+            'No reason recorded',
           at: s.cancelledAt || s.updatedAt,
         });
       }
@@ -1676,13 +1782,13 @@ export class SuperAdminService {
         credentialEvents,
         approvalEvents,
         sessionEvents,
-        note: 'Derived strictly from persisted portal/API AuditEvent records.',
+        note: 'Derived strictly from recorded portal and API audit activity.',
       },
       retention: {
         d7: calcRetentionCohort(day7ago, 7 * DAY_MS),
         d30: calcRetentionCohort(day30ago, 30 * DAY_MS),
         d90: calcRetentionCohort(day90ago, 90 * DAY_MS),
-        note: 'Measured from persisted AuditEvent activity >= N days after user registration (excludes unlogged extension autofills).',
+        note: 'Measured from recorded portal activity >= N days after registration (excludes extension autofills).',
       },
       conversion: {
         totalOrgs,
@@ -1864,7 +1970,7 @@ export class SuperAdminService {
         level: 'critical',
         category: 'Integration',
         title: `Integration Failure — ${fc.provider}`,
-        message: `${fc.organization.name}: ${fc.lastError || 'Connection error'}`,
+        message: `${fc.organization.name}: ${formatGatewayErrorSummary(fc.lastError) || 'Connection error'}`,
         time: fc.lastCheckedAt,
       });
     }
@@ -1884,7 +1990,7 @@ export class SuperAdminService {
         level: 'critical',
         category: 'Billing',
         title: `Failed Payment — ₹${fp.amount}`,
-        message: `${fp.subscription?.organization?.name || 'Organization'} (Order ${fp.hdfcOrderId}): ${fp.failureReason || 'Payment failed'}`,
+        message: `${fp.subscription?.organization?.name || 'Organization'} (Ref ${fp.hdfcOrderId}): ${formatGatewayErrorSummary(fp.failureReason) || 'Payment failed'}`,
         time: fp.createdAt,
       });
     }
@@ -1894,7 +2000,7 @@ export class SuperAdminService {
         level: 'warning',
         category: 'Billing',
         title: `Past-Due Subscription (${pd.plan})`,
-        message: `${pd.organization.name}: ${pd.lastFailureReason || 'Renewal payment failed'}${pd.graceUntil ? ` (grace until ${pd.graceUntil.toLocaleDateString()})` : ''}`,
+        message: `${pd.organization.name}: ${formatGatewayErrorSummary(pd.lastFailureReason) || 'Renewal payment failed'}${pd.graceUntil ? ` (grace until ${pd.graceUntil.toLocaleDateString()})` : ''}`,
         time: pd.updatedAt,
       });
     }
@@ -2602,6 +2708,25 @@ export class SuperAdminService {
 
     return {
       ...org,
+      subscription: org.subscription
+        ? {
+            ...org.subscription,
+            cancelReason: formatGatewayErrorSummary(
+              org.subscription.cancelReason,
+            ),
+            lastFailureReason: formatGatewayErrorSummary(
+              org.subscription.lastFailureReason,
+            ),
+            payments: org.subscription.payments.map((p) => ({
+              ...p,
+              failureReason: formatGatewayErrorSummary(p.failureReason),
+            })),
+          }
+        : null,
+      integrationConnections: org.integrationConnections.map((ic) => ({
+        ...ic,
+        lastError: formatGatewayErrorSummary(ic.lastError),
+      })),
       vaults: org.vaults.map((v) => ({
         ...v,
         isolation:

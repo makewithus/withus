@@ -9,6 +9,7 @@ import {
   SuperAdminRefreshButton,
   SuperAdminErrorBanner,
   SuperAdminLoadingBlock,
+  formatEnumLabel,
   getErrorMessage,
 } from '../../../components/super-admin/SuperAdminUi';
 import { Shield, Lock } from 'lucide-react';
@@ -119,8 +120,12 @@ export default function SettingsPage() {
             </h2>
             <SettingRow
               label="Runtime Environment"
-              value={<SuperAdminBadge tone="blue">{data.environment}</SuperAdminBadge>}
-              note="Active NODE_ENV reported by API"
+              value={
+                <SuperAdminBadge tone="blue">
+                  {formatEnumLabel(data.environment)}
+                </SuperAdminBadge>
+              }
+              note="Active server deployment mode"
             />
             <SettingRow
               label="JWT Access Token TTL"
@@ -151,12 +156,12 @@ export default function SettingsPage() {
             <SettingRow
               label="Credential Encryption"
               value={data.security?.encryptionAlgorithm}
-              note="Envelope encryption using per-secret DEK wrapped by server MEK"
+              note="Envelope encryption with per-secret keys wrapped by the master vault key"
             />
             <SettingRow
               label="Allowed CORS Origins"
               value={`${data.security?.corsOriginsCount} configured`}
-              note="Exact-origin allowlist from CORS_ORIGIN + extension origin prefix"
+              note="Explicitly allowlisted web app and Chrome extension origins"
             />
             <SettingRow
               label="Platform Audit Trail"
@@ -165,7 +170,7 @@ export default function SettingsPage() {
                   {data.security?.platformAuditEnabled ? 'Enabled' : 'Disabled'}
                 </SuperAdminBadge>
               }
-              note="All Global Admin views & mutations logged to PlatformAuditEvent"
+              note="All Global Admin views & actions are automatically audit-logged"
             />
           </SuperAdminCard>
 
@@ -184,7 +189,7 @@ export default function SettingsPage() {
                 <SuperAdminBadge
                   tone={data.services?.hdfcConfigured ? 'green' : 'amber'}
                 >
-                  {data.services?.hdfcEnvironment}
+                  {formatEnumLabel(data.services?.hdfcEnvironment)}
                 </SuperAdminBadge>
               }
               note="Recurring mandate checkout, HMAC verification & reconciliation schedulers"
@@ -192,12 +197,12 @@ export default function SettingsPage() {
             <SettingRow
               label="Official Vault Platform Catalog"
               value={`${data.services?.supportedPlatformsCount} platforms`}
-              note="Authoritative catalog from WITHUS_VAULT_PLATFORMS"
+              note="Authoritative WITHUS Vault platform catalog"
             />
             <SettingRow
-              label="Terminus Memory Heap Limit"
+              label="Memory Heap Limit"
               value={`${data.services?.memoryHeapThresholdMb} MB`}
-              note="Live heap threshold monitored on /health & System Health"
+              note="Live heap threshold monitored under System Health"
             />
           </SuperAdminCard>
         </div>

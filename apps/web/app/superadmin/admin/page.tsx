@@ -14,6 +14,8 @@ import {
   SuperAdminErrorBanner,
   SuperAdminLoadingBlock,
   SuperAdminEmptyBlock,
+  formatAuditAction,
+  formatEnumLabel,
   getErrorMessage,
 } from '../../../components/super-admin/SuperAdminUi';
 import {
@@ -35,6 +37,7 @@ interface SuperAdminUserRow {
 interface PlatformAuditRow {
   id: string;
   action: string;
+  targetType?: string | null;
   targetId?: string | null;
   metadata?: { targetEmail?: string } | null;
   actor?: { email: string; fullName?: string } | null;
@@ -289,14 +292,15 @@ export default function AdminManagementPage() {
               <tbody className="divide-y divide-[#E5E5EA] dark:divide-[#2C2C2E]">
                 {recentActivity.map((evt) => (
                   <tr key={evt.id}>
-                    <td className="px-5 py-3 text-xs font-mono font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                      {evt.action}
+                    <td className="px-5 py-3 text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                      {formatAuditAction(evt.action)}
                     </td>
-                    <td className="px-5 py-3 text-xs font-mono text-[#86868B]">
+                    <td className="px-5 py-3 text-xs text-[#86868B]">
                       {evt.actor?.email || '—'}
                     </td>
-                    <td className="px-5 py-3 text-xs font-mono text-[#86868B]">
-                      {evt.metadata?.targetEmail || evt.targetId || '—'}
+                    <td className="px-5 py-3 text-xs text-[#86868B]">
+                      {evt.metadata?.targetEmail ||
+                        (evt.targetType ? formatEnumLabel(evt.targetType) : 'Platform')}
                     </td>
                     <td className="px-5 py-3 text-xs text-[#86868B] text-right font-number">
                       {formatDateTime(evt.createdAt)}
@@ -312,7 +316,7 @@ export default function AdminManagementPage() {
       <ConfirmModal
         isOpen={showPromoteConfirm}
         title="Confirm Super Admin Promotion"
-        message={`Promote ${promoteEmail.trim()} to WITHUS Platform Super Admin? This grants platform-wide administrative visibility and is recorded in PlatformAuditEvent.`}
+        message={`Promote ${promoteEmail.trim()} to WITHUS Platform Super Admin? This grants platform-wide administrative visibility and is recorded in the platform audit trail.`}
         confirmLabel="Promote to Super Admin"
         isPending={mutating}
         onConfirm={handlePromote}

@@ -14,6 +14,9 @@ import {
   SuperAdminLoadingBlock,
   SuperAdminEmptyBlock,
   SuperAdminPagination,
+  formatAuditAction,
+  formatEnumLabel,
+  formatPlatformLabel,
   getErrorMessage,
 } from '../../../components/super-admin/SuperAdminUi';
 import { Vault, Eye, Shield, Activity, Lock } from 'lucide-react';
@@ -280,7 +283,7 @@ export default function VaultAnalyticsPage() {
                       className="px-5 py-3 flex items-center justify-between text-xs"
                     >
                       <SuperAdminBadge tone={secretStatusTone(status)}>
-                        {status}
+                        {formatEnumLabel(status)}
                       </SuperAdminBadge>
                       <span className="font-semibold font-number text-[#1D1D1F] dark:text-[#F5F5F7]">
                         {count}
@@ -305,7 +308,9 @@ export default function VaultAnalyticsPage() {
                       <SuperAdminBadge
                         tone={permission === 'EXTENSION' ? 'purple' : 'blue'}
                       >
-                        {permission}
+                        {permission === 'EXTENSION'
+                          ? 'Extension Autofill'
+                          : 'Password Reveal'}
                       </SuperAdminBadge>
                       <span className="font-semibold font-number text-[#1D1D1F] dark:text-[#F5F5F7]">
                         {count}
@@ -317,7 +322,7 @@ export default function VaultAnalyticsPage() {
                       key={scope}
                       className="px-5 py-2.5 flex items-center justify-between text-xs text-[#86868B]"
                     >
-                      <span>Scope: {scope}</span>
+                      <span>Scope: {formatEnumLabel(scope)}</span>
                       <span className="font-semibold font-number text-[#1D1D1F] dark:text-[#F5F5F7]">
                         {count}
                       </span>
@@ -451,7 +456,9 @@ export default function VaultAnalyticsPage() {
                           </td>
                           <td className="px-5 py-3 text-xs text-[#86868B]">
                             {s.vaultName}
-                            {s.platformId ? ` (${s.platformId})` : ''}
+                            {s.platformId
+                              ? ` (${formatPlatformLabel(s.platformId)})`
+                              : ''}
                           </td>
                           <td className="px-5 py-3 text-xs text-[#86868B]">
                             {s.orgName}
@@ -515,17 +522,17 @@ export default function VaultAnalyticsPage() {
                     <tbody className="divide-y divide-[#E5E5EA] dark:divide-[#2C2C2E]">
                       {paginatedActivity.map((e) => (
                         <tr key={e.id}>
-                          <td className="px-5 py-3 text-xs font-mono font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                            {e.action}
+                          <td className="px-5 py-3 text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                            {formatAuditAction(e.action)}
                           </td>
-                          <td className="px-5 py-3 text-xs font-mono text-[#86868B]">
+                          <td className="px-5 py-3 text-xs text-[#86868B]">
                             {e.actor?.email || 'System'}
                           </td>
                           <td className="px-5 py-3 text-xs text-[#86868B]">
                             {e.organization?.name || '—'}
                           </td>
                           <td className="px-5 py-3 text-xs text-[#86868B]">
-                            {e.resourceType || '—'}
+                            {e.resourceType ? formatEnumLabel(e.resourceType) : '—'}
                           </td>
                           <td className="px-5 py-3 text-xs text-[#86868B] text-right font-number">
                             {formatDateTime(e.createdAt)}

@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect } from 'react';
 import Link from 'next/link';
 import { AlertTriangle, RefreshCw, ArrowLeft } from 'lucide-react';
+import { getErrorMessage } from '../../components/super-admin/SuperAdminUi';
 
 export default function SuperAdminRouteError({
   error,
@@ -11,9 +11,10 @@ export default function SuperAdminRouteError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
-  useEffect(() => {
-    console.error('[SuperAdminRouteError]', error);
-  }, [error]);
+  const friendlyMessage = getErrorMessage(
+    error,
+    'An unexpected error occurred while loading this view. Database state is unaffected.',
+  );
 
   return (
     <div className="flex flex-col items-center justify-center min-h-[60vh] px-6 text-center">
@@ -23,14 +24,9 @@ export default function SuperAdminRouteError({
       <h2 className="text-base font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] mb-1">
         Unable to load view
       </h2>
-      <p className="text-xs text-[#86868B] dark:text-[#8E8E93] max-w-sm mb-5 leading-relaxed">
-        An unexpected error occurred in the Global Admin console. Database state is unaffected.
+      <p className="text-xs text-[#86868B] dark:text-[#8E8E93] max-w-md mb-5 leading-relaxed">
+        {friendlyMessage}
       </p>
-      {error.message && (
-        <pre className="text-left text-[11px] text-[#FF3B30] bg-[#FF3B30]/5 border border-[#FF3B30]/20 rounded-xl p-4 max-w-lg w-full overflow-auto mb-5 font-mono">
-          {error.message}
-        </pre>
-      )}
       <div className="flex gap-2.5">
         <button
           onClick={reset}

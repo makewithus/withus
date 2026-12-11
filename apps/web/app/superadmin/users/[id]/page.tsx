@@ -15,6 +15,7 @@ import {
   SuperAdminLoadingBlock,
   SuperAdminEmptyBlock,
   SuperAdminRefreshButton,
+  formatAuditAction,
   getErrorMessage,
 } from '../../../../components/super-admin/SuperAdminUi';
 import {
@@ -330,8 +331,8 @@ export default function SuperAdminUserDetailPage() {
                 className="px-5 py-3 flex items-center justify-between text-xs"
               >
                 <div>
-                  <span className="font-mono font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                    {e.action}
+                  <span className="font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                    {formatAuditAction(e.action)}
                   </span>
                   <span className="text-[#86868B] ml-2">
                     {e.organization?.name || 'Platform'}

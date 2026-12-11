@@ -352,7 +352,7 @@ export default function AcceptInvitePage({ params }: { params: Promise<{ token: 
                 rel="noopener noreferrer"
                 className="underline underline-offset-2 hover:text-white transition-colors"
               >
-                Download PDF Guide (27 pages)
+                Download PDF Guide
               </a>
             </div>
           </div>

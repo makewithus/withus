@@ -7,10 +7,12 @@ import {
   SuperAdminPageHeader,
   SuperAdminCard,
   SuperAdminKpiCard,
+  SuperAdminChartCard,
   SuperAdminRefreshButton,
   SuperAdminErrorBanner,
   SuperAdminLoadingBlock,
   formatInr,
+  formatPlatformLabel,
   getErrorMessage,
 } from '../../components/super-admin/SuperAdminUi';
 import {
@@ -28,17 +30,6 @@ import {
   CheckSquare,
   ShieldAlert,
 } from 'lucide-react';
-import {
-  LineChart,
-  Line,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  ResponsiveContainer,
-  CartesianGrid,
-} from 'recharts';
 
 interface Overview {
   users: { total: number; active: number; newInPeriod: number; inactive: number };
@@ -115,36 +106,18 @@ interface GrowthSeries {
   activations: number[];
 }
 
-interface TooltipPayloadItem {
-  name?: string;
-  value?: number | string;
-  color?: string;
-  dataKey?: string;
-}
-
-function CustomTooltip({
-  active,
-  payload,
-  label,
-}: {
-  active?: boolean;
-  payload?: TooltipPayloadItem[];
-  label?: string;
-}) {
-  if (!active || !payload?.length) return null;
-  return (
-    <div className="bg-white dark:bg-[#1C1C1E] border border-[#E5E5EA] dark:border-[#2C2C2E] rounded-xl p-3 shadow-lg text-xs space-y-1">
-      <p className="font-semibold text-[#86868B] text-[10px]">{label}</p>
-      {payload.map((p, idx) => (
-        <p key={`${p.name}-${idx}`} style={{ color: p.color }} className="font-semibold">
-          {p.name}:{' '}
-          {p.dataKey === 'Revenue'
-            ? `₹${Number(p.value).toLocaleString('en-IN')}`
-            : p.value}
-        </p>
-      ))}
-    </div>
-  );
+function formatAxisDate(isoDate: string): string {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) {
+    const parsed = new Date(`${isoDate}T00:00:00Z`);
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed.toLocaleDateString('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        timeZone: 'UTC',
+      });
+    }
+  }
+  return isoDate.slice(5);
 }
 
 export default function SuperAdminOverview() {
@@ -225,7 +198,8 @@ export default function SuperAdminOverview() {
 
   const chartData = growthData?.labels
     ? growthData.labels.map((date: string, i: number) => ({
-        date: date.slice(5),
+        date: formatAxisDate(date),
+        fullDate: date,
         Orgs: growthData.orgs?.[i] ?? 0,
         Users: growthData.users?.[i] ?? 0,
         Sessions: growthData.sessions?.[i] ?? 0,
@@ -235,11 +209,13 @@ export default function SuperAdminOverview() {
       }))
     : [];
 
-  const platformChartData =
-    overview?.topPlatforms?.map((p) => ({
-      name: p.provider,
-      Sessions: p.activeSessions,
-    })) ?? [];
+  const maxPlatformSessions = Math.max(
+    1,
+    ...(overview?.topPlatforms?.map((p) => p.activeSessions) || [1]),
+  );
+  const totalSessions = Math.max(0, overview?.sessions.total ?? 0);
+  const activeAlertsCount =
+    (overview?.connections.failed ?? 0) + (overview?.billing.plans.pastDueOrgs ?? 0);
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
@@ -355,7 +331,7 @@ export default function SuperAdminOverview() {
               icon={CreditCard}
               label="Free Tier Organizations"
               value={overview.billing.plans.freeOrgs}
-              sub={`${overview.billing.plans.pendingOrgs} pending checkout · ${overview.billing.plans.expiredOrgs} expired`}
+              sub={`Excludes ${overview.billing.plans.pendingOrgs} pending checkout · ${overview.billing.plans.expiredOrgs} expired`}
               tone="neutral"
             />
             <SuperAdminKpiCard
@@ -389,20 +365,10 @@ export default function SuperAdminOverview() {
             />
             <SuperAdminKpiCard
               icon={WifiOff}
-              label="Billing / Integration Alerts"
-              value={
-                overview.connections.failed +
-                overview.billing.lifecycle.failedPaymentsInPeriod +
-                overview.billing.plans.pastDueOrgs
-              }
-              sub={`${overview.billing.plans.pastDueOrgs} past-due · ${overview.billing.lifecycle.failedPaymentsInPeriod} failed txns`}
-              tone={
-                overview.connections.failed +
-                  overview.billing.plans.pastDueOrgs >
-                0
-                  ? 'red'
-                  : 'neutral'
-              }
+              label="Open Billing & Integration Alerts"
+              value={activeAlertsCount}
+              sub={`${overview.billing.plans.pastDueOrgs} past-due orgs · ${overview.billing.lifecycle.failedPaymentsInPeriod} failed txns (period)`}
+              tone={activeAlertsCount > 0 ? 'red' : 'neutral'}
             />
             <SuperAdminKpiCard
               icon={CheckSquare}
@@ -425,299 +391,306 @@ export default function SuperAdminOverview() {
           </div>
 
           {/* Row 2: Sessions + Vaults & Top Platforms */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <SuperAdminCard className="p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                    Delegated Session Lifecycle
-                  </h2>
-                  <p className="text-[11px] text-[#86868B] mt-0.5">
-                    {overview.sessions.total.toLocaleString()} total delegated sessions recorded
-                  </p>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+            <SuperAdminCard className="lg:col-span-6 p-5 h-full flex flex-col justify-between gap-4">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                      Delegated Session Lifecycle
+                    </h2>
+                    <p className="text-xs text-[#86868B] mt-0.5">
+                      {totalSessions.toLocaleString()} total delegated sessions recorded
+                    </p>
+                  </div>
+                  <div className="w-8 h-8 rounded-lg bg-[#0071E3]/10 text-[#0071E3] flex items-center justify-center flex-shrink-0">
+                    <Server className="w-4 h-4" />
+                  </div>
+                </div>
+
+                {totalSessions > 0 && (
+                  <div className="w-full h-2.5 rounded-full overflow-hidden flex bg-[#F5F5F7] dark:bg-[#2C2C2E]">
+                    {[
+                      {
+                        label: 'Active',
+                        count: overview.sessions.active,
+                        color: 'bg-[#34C759]',
+                      },
+                      {
+                        label: 'Pending',
+                        count: overview.sessions.pending,
+                        color: 'bg-[#FF9500]',
+                      },
+                      {
+                        label: 'Revoked',
+                        count: overview.sessions.revoked,
+                        color: 'bg-[#FF3B30]',
+                      },
+                      {
+                        label: 'Revoke Failed',
+                        count: overview.sessions.revokeFailed,
+                        color: 'bg-[#AF52DE]',
+                      },
+                      {
+                        label: 'Expired',
+                        count: overview.sessions.expired,
+                        color: 'bg-[#8E8E93]',
+                      },
+                    ]
+                      .filter((s) => s.count > 0)
+                      .map((s) => (
+                        <div
+                          key={s.label}
+                          title={`${s.label}: ${s.count}`}
+                          className={`${s.color} h-full transition-all`}
+                          style={{ width: `${(s.count / totalSessions) * 100}%` }}
+                        />
+                      ))}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                  {[
+                    {
+                      label: 'Active',
+                      value: overview.sessions.active,
+                      dot: 'bg-[#34C759]',
+                      text: 'text-[#248A3D] dark:text-[#30D158]',
+                      hint: 'Live access',
+                    },
+                    {
+                      label: 'Pending',
+                      value: overview.sessions.pending,
+                      dot: 'bg-[#FF9500]',
+                      text: 'text-[#C93400] dark:text-[#FF9F0A]',
+                      hint: 'Awaiting grant',
+                    },
+                    {
+                      label: 'Revoked',
+                      value: overview.sessions.revoked,
+                      dot: 'bg-[#FF3B30]',
+                      text: 'text-[#D70015] dark:text-[#FF453A]',
+                      hint: 'Ended early',
+                    },
+                    {
+                      label: 'Failed',
+                      value: overview.sessions.revokeFailed,
+                      dot: 'bg-[#AF52DE]',
+                      text: 'text-[#8944AB] dark:text-[#BF5AF2]',
+                      hint: 'Revoke failed',
+                    },
+                    {
+                      label: 'Expired',
+                      value: overview.sessions.expired,
+                      dot: 'bg-[#8E8E93]',
+                      text: 'text-[#6E6E73] dark:text-[#AEAEB2]',
+                      hint: 'Time elapsed',
+                    },
+                  ].map((s) => (
+                    <div
+                      key={s.label}
+                      className="p-3 rounded-xl bg-[#F5F5F7] dark:bg-[#2C2C2E]/70 border border-[#E5E5EA] dark:border-[#38383A] flex flex-col justify-between min-h-[84px]"
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span
+                          className={`text-[11px] font-semibold whitespace-nowrap ${s.text}`}
+                        >
+                          {s.label}
+                        </span>
+                        <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${s.dot}`} />
+                      </div>
+                      <div className="mt-2">
+                        <div className="text-xl font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] font-number leading-none">
+                          {s.value.toLocaleString()}
+                        </div>
+                        <p className="text-[10px] text-[#86868B] mt-1 whitespace-nowrap">
+                          {s.hint}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-                {[
-                  {
-                    label: 'Active',
-                    value: overview.sessions.active,
-                    dot: 'bg-[#34C759]',
-                    text: 'text-[#248A3D] dark:text-[#30D158]',
-                  },
-                  {
-                    label: 'Pending',
-                    value: overview.sessions.pending,
-                    dot: 'bg-[#FF9500]',
-                    text: 'text-[#C93400] dark:text-[#FF9F0A]',
-                  },
-                  {
-                    label: 'Revoked',
-                    value: overview.sessions.revoked,
-                    dot: 'bg-[#FF3B30]',
-                    text: 'text-[#D70015] dark:text-[#FF453A]',
-                  },
-                  {
-                    label: 'Revoke Failed',
-                    value: overview.sessions.revokeFailed,
-                    dot: 'bg-[#FF9500]',
-                    text: 'text-[#FF3B30]',
-                  },
-                  {
-                    label: 'Expired',
-                    value: overview.sessions.expired,
-                    dot: 'bg-[#86868B]',
-                    text: 'text-[#86868B]',
-                  },
-                ].map((s) => (
-                  <div
-                    key={s.label}
-                    className="p-3 rounded-xl bg-[#F5F5F7] dark:bg-[#2C2C2E]/70 border border-[#E5E5EA] dark:border-[#38383A] space-y-1"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span
-                        className={`text-[10px] font-semibold uppercase tracking-wider ${s.text}`}
-                      >
-                        {s.label}
-                      </span>
-                      <span className={`w-1.5 h-1.5 rounded-full ${s.dot}`} />
-                    </div>
-                    <div className="text-xl font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] font-number">
-                      {s.value}
-                    </div>
-                  </div>
-                ))}
+
+              <div className="pt-3 border-t border-[#E5E5EA] dark:border-[#2C2C2E] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#86868B]">
+                <span>
+                  Active share:{' '}
+                  <strong className="text-[#1D1D1F] dark:text-[#F5F5F7] font-number">
+                    {totalSessions > 0
+                      ? `${Math.round((overview.sessions.active / totalSessions) * 100)}%`
+                      : '0%'}
+                  </strong>
+                </span>
+                <span>
+                  Period billing changes:{' '}
+                  <strong className="text-[#1D1D1F] dark:text-[#F5F5F7] font-number">
+                    {overview.billing.lifecycle.activationsInPeriod} activated ·{' '}
+                    {overview.billing.lifecycle.cancellationsInPeriod} cancelled
+                  </strong>
+                </span>
               </div>
             </SuperAdminCard>
 
-            <div className="space-y-4">
+            <div className="lg:col-span-6 flex flex-col gap-4 h-full">
               <div className="grid grid-cols-3 gap-3">
-                <SuperAdminCard className="p-4 space-y-1">
+                <SuperAdminCard className="p-4 flex flex-col justify-between">
                   <div className="flex items-center gap-1.5 text-[#86868B]">
-                    <Database className="w-3.5 h-3.5" />
+                    <Database className="w-3.5 h-3.5 text-[#0071E3] flex-shrink-0" />
                     <span className="text-[11px] font-medium">Vaults</span>
                   </div>
-                  <div className="text-2xl font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] font-number">
-                    {overview.vaults.total}
+                  <div className="mt-2">
+                    <div className="text-xl font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] font-number leading-tight">
+                      {overview.vaults.total.toLocaleString()}
+                    </div>
+                    <p className="text-[10px] text-[#86868B] mt-0.5">
+                      {overview.vaults.orgShared} shared · {overview.vaults.memberIsolated} isolated
+                    </p>
                   </div>
-                  <p className="text-[10px] text-[#86868B]">
-                    {overview.vaults.memberIsolated} member-isolated
-                  </p>
                 </SuperAdminCard>
-                <SuperAdminCard className="p-4 space-y-1">
+                <SuperAdminCard className="p-4 flex flex-col justify-between">
                   <div className="flex items-center gap-1.5 text-[#86868B]">
-                    <KeyRound className="w-3.5 h-3.5" />
+                    <KeyRound className="w-3.5 h-3.5 text-[#34C759] flex-shrink-0" />
                     <span className="text-[11px] font-medium">Secrets</span>
                   </div>
-                  <div className="text-2xl font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] font-number">
-                    {overview.secrets.total}
+                  <div className="mt-2">
+                    <div className="text-xl font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] font-number leading-tight">
+                      {overview.secrets.total.toLocaleString()}
+                    </div>
+                    <p className="text-[10px] text-[#86868B] mt-0.5">
+                      Encrypted credentials
+                    </p>
                   </div>
-                  <p className="text-[10px] text-[#86868B]">Encrypted credentials</p>
                 </SuperAdminCard>
-                <SuperAdminCard className="p-4 space-y-1">
+                <SuperAdminCard className="p-4 flex flex-col justify-between">
                   <div className="flex items-center gap-1.5 text-[#86868B]">
-                    <ShieldAlert className="w-3.5 h-3.5" />
+                    <ShieldAlert className="w-3.5 h-3.5 text-[#AF52DE] flex-shrink-0" />
                     <span className="text-[11px] font-medium">Audit (7d)</span>
                   </div>
-                  <div className="text-2xl font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] font-number">
-                    {overview.audit.eventsLast7Days}
+                  <div className="mt-2">
+                    <div className="text-xl font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] font-number leading-tight">
+                      {overview.audit.eventsLast7Days.toLocaleString()}
+                    </div>
+                    <p className="text-[10px] text-[#86868B] mt-0.5">
+                      Logged activity events
+                    </p>
                   </div>
-                  <p className="text-[10px] text-[#86868B]">Logged org events</p>
                 </SuperAdminCard>
               </div>
 
-              <SuperAdminCard className="p-4 space-y-2.5">
-                <div className="flex items-center gap-2">
-                  <Server className="w-3.5 h-3.5 text-[#0071E3]" />
-                  <span className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                    Top Platforms by Active Sessions
+              <SuperAdminCard className="p-4 flex-1 flex flex-col justify-between gap-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Server className="w-3.5 h-3.5 text-[#0071E3]" />
+                    <span className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                      Top Platforms by Active Sessions
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-[#86868B] font-number">
+                    {overview.topPlatforms.length} active
                   </span>
                 </div>
                 {!overview.topPlatforms.length ? (
-                  <p className="text-xs text-[#86868B] py-1">
+                  <p className="text-xs text-[#86868B] py-4 text-center">
                     No active platform sessions right now.
                   </p>
                 ) : (
-                  <div className="space-y-1.5">
-                    {overview.topPlatforms.map((p) => (
-                      <div
-                        key={p.provider}
-                        className="flex items-center justify-between text-xs"
-                      >
-                        <span className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
-                          {p.provider}
-                        </span>
-                        <span className="font-semibold text-[#86868B] font-number">
-                          {p.activeSessions} session
-                          {p.activeSessions !== 1 ? 's' : ''}
-                        </span>
-                      </div>
-                    ))}
+                  <div className="space-y-2">
+                    {overview.topPlatforms.map((p) => {
+                      const pct = Math.max(
+                        8,
+                        Math.round((p.activeSessions / maxPlatformSessions) * 100),
+                      );
+                      return (
+                        <div
+                          key={p.provider}
+                          className="grid grid-cols-12 items-center gap-3 text-xs"
+                        >
+                          <span className="col-span-4 font-medium text-[#1D1D1F] dark:text-[#F5F5F7] truncate">
+                            {formatPlatformLabel(p.provider)}
+                          </span>
+                          <div className="col-span-5 h-2 rounded-full bg-[#F5F5F7] dark:bg-[#2C2C2E] overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-[#0071E3] transition-all"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          <span className="col-span-3 text-right font-semibold text-[#86868B] font-number whitespace-nowrap">
+                            {p.activeSessions}{' '}
+                            {p.activeSessions === 1 ? 'session' : 'sessions'}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </SuperAdminCard>
             </div>
           </div>
 
-          {/* Row 3: Real Charts */}
+          {/* Row 3: Interactive Charts */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <SuperAdminCard className="p-5 space-y-3">
-              <p className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                Organization Growth
-              </p>
-              {loading || !chartData.length ? (
-                <div className="h-44 animate-pulse bg-[#F5F5F7] dark:bg-[#2C2C2E] rounded-lg" />
-              ) : (
-                <ResponsiveContainer width="100%" height={180}>
-                  <LineChart data={chartData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,128,128,0.15)" />
-                    <XAxis dataKey="date" tick={{ fontSize: 10 }} tickLine={false} />
-                    <YAxis tick={{ fontSize: 10 }} tickLine={false} width={28} />
-                    <Tooltip content={<CustomTooltip />} />
-                    <Line
-                      type="monotone"
-                      dataKey="Orgs"
-                      stroke="#0071E3"
-                      strokeWidth={2}
-                      dot={false}
-                    />
-                  </LineChart>
-                </ResponsiveContainer>
-              )}
-            </SuperAdminCard>
+            <SuperAdminChartCard
+              title="Organization Growth"
+              subtitle="Daily newly created workspaces"
+              data={chartData}
+              defaultType="area"
+              loading={loading}
+              series={[{ key: 'Orgs', label: 'Organizations', color: '#0071E3' }]}
+            />
 
-            <SuperAdminCard className="p-5 space-y-3">
-              <p className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                User Growth
-              </p>
-              {loading || !chartData.length ? (
-                <div className="h-44 animate-pulse bg-[#F5F5F7] dark:bg-[#2C2C2E] rounded-lg" />
-              ) : (
-                <ResponsiveContainer width="100%" height={180}>
-                  <LineChart data={chartData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,128,128,0.15)" />
-                    <XAxis dataKey="date" tick={{ fontSize: 10 }} tickLine={false} />
-                    <YAxis tick={{ fontSize: 10 }} tickLine={false} width={28} />
-                    <Tooltip content={<CustomTooltip />} />
-                    <Line
-                      type="monotone"
-                      dataKey="Users"
-                      stroke="#AF52DE"
-                      strokeWidth={2}
-                      dot={false}
-                    />
-                  </LineChart>
-                </ResponsiveContainer>
-              )}
-            </SuperAdminCard>
+            <SuperAdminChartCard
+              title="User Growth"
+              subtitle="Daily newly registered accounts"
+              data={chartData}
+              defaultType="area"
+              loading={loading}
+              series={[{ key: 'Users', label: 'Users', color: '#AF52DE' }]}
+            />
 
-            <SuperAdminCard className="p-5 space-y-3">
-              <div>
-                <p className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                  Collected Revenue (INR)
-                </p>
-                <p className="text-[11px] text-[#86868B]">
-                  Net confirmed HDFC payments per day
-                </p>
-              </div>
-              {loading || !chartData.length ? (
-                <div className="h-44 animate-pulse bg-[#F5F5F7] dark:bg-[#2C2C2E] rounded-lg" />
-              ) : (
-                <ResponsiveContainer width="100%" height={180}>
-                  <BarChart data={chartData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,128,128,0.15)" />
-                    <XAxis dataKey="date" tick={{ fontSize: 10 }} tickLine={false} />
-                    <YAxis tick={{ fontSize: 10 }} tickLine={false} width={40} />
-                    <Tooltip content={<CustomTooltip />} />
-                    <Bar dataKey="Revenue" fill="#34C759" radius={[3, 3, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              )}
-            </SuperAdminCard>
+            <SuperAdminChartCard
+              title="Collected Revenue (INR)"
+              subtitle="Net confirmed payment gateway receipts per day"
+              data={chartData}
+              defaultType="bar"
+              loading={loading}
+              series={[
+                {
+                  key: 'Revenue',
+                  label: 'Revenue',
+                  color: '#34C759',
+                  valueFormat: 'inr',
+                },
+              ]}
+            />
 
-            <SuperAdminCard className="p-5 space-y-3">
-              <div>
-                <p className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                  Paid Plan Activations
-                </p>
-                <p className="text-[11px] text-[#86868B]">
-                  Confirmed Free → Pro / Business activations
-                </p>
-              </div>
-              {loading || !chartData.length ? (
-                <div className="h-44 animate-pulse bg-[#F5F5F7] dark:bg-[#2C2C2E] rounded-lg" />
-              ) : (
-                <ResponsiveContainer width="100%" height={180}>
-                  <BarChart data={chartData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,128,128,0.15)" />
-                    <XAxis dataKey="date" tick={{ fontSize: 10 }} tickLine={false} />
-                    <YAxis tick={{ fontSize: 10 }} tickLine={false} width={28} />
-                    <Tooltip content={<CustomTooltip />} />
-                    <Bar dataKey="Activations" fill="#0071E3" radius={[3, 3, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              )}
-            </SuperAdminCard>
+            <SuperAdminChartCard
+              title="Paid Plan Activations"
+              subtitle="Confirmed upgrades to Pro or Business plans"
+              data={chartData}
+              defaultType="bar"
+              loading={loading}
+              series={[
+                { key: 'Activations', label: 'Activations', color: '#0071E3' },
+              ]}
+            />
 
-            <SuperAdminCard className="p-5 space-y-3">
-              <div>
-                <p className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                  Platform Usage
-                </p>
-                <p className="text-[11px] text-[#86868B]">
-                  Active delegated sessions resolved across all 12 platforms
-                </p>
-              </div>
-              {platformChartData.length === 0 ? (
-                <div className="h-44 flex items-center justify-center text-xs text-[#86868B]">
-                  No active sessions on any platform.
-                </div>
-              ) : (
-                <ResponsiveContainer width="100%" height={180}>
-                  <BarChart data={platformChartData} layout="vertical">
-                    <CartesianGrid
-                      strokeDasharray="3 3"
-                      stroke="rgba(128,128,128,0.15)"
-                      horizontal={false}
-                    />
-                    <XAxis type="number" tick={{ fontSize: 10 }} tickLine={false} />
-                    <YAxis
-                      type="category"
-                      dataKey="name"
-                      tick={{ fontSize: 10 }}
-                      tickLine={false}
-                      width={76}
-                    />
-                    <Tooltip content={<CustomTooltip />} />
-                    <Bar dataKey="Sessions" fill="#0071E3" radius={[0, 3, 3, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              )}
-            </SuperAdminCard>
+            <SuperAdminChartCard
+              title="Delegated Sessions Created"
+              subtitle="Daily delegated access grants issued across workspaces"
+              data={chartData}
+              defaultType="area"
+              loading={loading}
+              series={[{ key: 'Sessions', label: 'Sessions', color: '#FF9500' }]}
+            />
 
-            <SuperAdminCard className="p-5 space-y-3">
-              <div>
-                <p className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                  Security & Audit Activity
-                </p>
-                <p className="text-[11px] text-[#86868B]">
-                  Organization audit events recorded per day
-                </p>
-              </div>
-              {loading || !chartData.length ? (
-                <div className="h-44 animate-pulse bg-[#F5F5F7] dark:bg-[#2C2C2E] rounded-lg" />
-              ) : (
-                <ResponsiveContainer width="100%" height={180}>
-                  <BarChart data={chartData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,128,128,0.15)" />
-                    <XAxis dataKey="date" tick={{ fontSize: 10 }} tickLine={false} />
-                    <YAxis tick={{ fontSize: 10 }} tickLine={false} width={28} />
-                    <Tooltip content={<CustomTooltip />} />
-                    <Bar dataKey="Events" fill="#5E5CE6" radius={[3, 3, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              )}
-            </SuperAdminCard>
+            <SuperAdminChartCard
+              title="Security & Audit Activity"
+              subtitle="Organization audit events recorded per day"
+              data={chartData}
+              defaultType="bar"
+              loading={loading}
+              series={[{ key: 'Events', label: 'Audit Events', color: '#5E5CE6' }]}
+            />
           </div>
 
           <SupportCard />

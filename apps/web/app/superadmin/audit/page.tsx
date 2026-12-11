@@ -13,6 +13,8 @@ import {
   SuperAdminLoadingBlock,
   SuperAdminEmptyBlock,
   SuperAdminPagination,
+  formatAuditAction,
+  formatEnumLabel,
   getErrorMessage,
 } from '../../../components/super-admin/SuperAdminUi';
 import {
@@ -317,21 +319,25 @@ function AuditContent() {
                                 : 'neutral'
                           }
                         >
-                          <span className="font-mono">{e.action}</span>
+                          <span>{formatAuditAction(e.action)}</span>
                         </SuperAdminBadge>
                       </td>
-                      <td className="px-5 py-3.5 whitespace-nowrap text-xs font-mono text-[#1D1D1F] dark:text-[#F5F5F7]">
+                      <td className="px-5 py-3.5 whitespace-nowrap text-xs text-[#1D1D1F] dark:text-[#F5F5F7]">
                         {e.actor?.email || 'System'}
                       </td>
                       <td className="px-5 py-3.5 whitespace-nowrap text-xs text-[#1D1D1F] dark:text-[#F5F5F7]">
                         {isPlatform
                           ? e.targetType
-                            ? `${e.targetType}${e.targetId ? ` (${e.targetId.slice(0, 8)}…)` : ''}`
-                            : '—'
+                            ? formatEnumLabel(e.targetType)
+                            : 'Platform'
                           : e.organization?.name || '—'}
                       </td>
-                      <td className="px-5 py-3.5 whitespace-nowrap text-xs font-mono text-[#86868B]">
-                        {isPlatform ? e.ipAddress || '—' : e.resourceType || '—'}
+                      <td className="px-5 py-3.5 whitespace-nowrap text-xs text-[#86868B]">
+                        {isPlatform
+                          ? e.ipAddress || '—'
+                          : e.resourceType
+                            ? formatEnumLabel(e.resourceType)
+                            : '—'}
                       </td>
                       <td className="px-5 py-3.5 whitespace-nowrap text-xs text-[#86868B] text-right font-number">
                         {formatDateTime(e.createdAt)}

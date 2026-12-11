@@ -14,6 +14,8 @@ import {
   SuperAdminLoadingBlock,
   SuperAdminEmptyBlock,
   SuperAdminPagination,
+  formatAuditAction,
+  formatPlatformLabel,
   getErrorMessage,
 } from '../../../components/super-admin/SuperAdminUi';
 import {
@@ -315,7 +317,6 @@ function PlatformEcosystemTab() {
                       <p className="text-[11px] text-[#86868B]">{p.category}</p>
                     </div>
                   </div>
-                  <SuperAdminBadge tone="neutral">{p.id}</SuperAdminBadge>
                 </div>
 
                 <div className="flex flex-wrap gap-1.5">
@@ -433,7 +434,11 @@ function IntegrationConnectionsTab() {
         <SuperAdminKpiCard
           icon={Zap}
           label="Top Provider (15d)"
-          value={mostPopular15d?.provider || '—'}
+          value={
+            mostPopular15d?.provider
+              ? formatPlatformLabel(mostPopular15d.provider)
+              : '—'
+          }
           sub={`${mostPopular15d?.sessions15d ?? 0} sessions in last 15d`}
           tone="blue"
         />
@@ -466,7 +471,7 @@ function IntegrationConnectionsTab() {
           <SuperAdminCard key={stat.provider} className="p-5 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                {stat.provider}
+                {formatPlatformLabel(stat.provider)}
               </span>
               <span
                 className={`text-xs font-semibold font-number ${
@@ -524,13 +529,13 @@ function IntegrationConnectionsTab() {
                 <tbody className="divide-y divide-[#E5E5EA] dark:divide-[#2C2C2E]">
                   {paginatedActivity.map((e) => (
                     <tr key={e.id}>
-                      <td className="px-5 py-3 text-xs font-mono font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                        {e.action}
+                      <td className="px-5 py-3 text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                        {formatAuditAction(e.action)}
                       </td>
                       <td className="px-5 py-3 text-xs text-[#86868B]">
                         {e.organization?.name || '—'}
                       </td>
-                      <td className="px-5 py-3 text-xs font-mono text-[#86868B]">
+                      <td className="px-5 py-3 text-xs text-[#86868B]">
                         {e.actor?.email || '—'}
                       </td>
                       <td className="px-5 py-3 text-xs text-[#86868B] text-right font-number">

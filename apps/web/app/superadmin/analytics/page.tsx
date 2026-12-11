@@ -1,6 +1,7 @@
 'use client';
 
 import React, { Suspense, useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { superAdminApi } from '../../../lib/api/superadmin';
 import { formatDate } from '../../../lib/formatters';
@@ -12,6 +13,8 @@ import {
   SuperAdminRefreshButton,
   SuperAdminErrorBanner,
   SuperAdminLoadingBlock,
+  formatGatewayReason,
+  formatEnumLabel,
   getErrorMessage,
 } from '../../../components/super-admin/SuperAdminUi';
 import {
@@ -91,7 +94,13 @@ interface AnalyticsResponse {
     expiredOrgs: number;
     pastDueOrgs: number;
     paidChurnRate: number | null;
-    recentReasons: { orgId: string; status: string; reason: string; at: string }[];
+    recentReasons: {
+      orgId: string;
+      orgName?: string;
+      status: string;
+      reason: string;
+      at: string;
+    }[];
   };
 }
 
@@ -206,7 +215,7 @@ function AnalyticsContent() {
                     icon={Users}
                     label="Active Users (7d / 30d)"
                     value={`${data.engagement?.activeUsersLast7d ?? 0} / ${data.engagement?.activeUsersLast30d ?? 0}`}
-                    sub="Distinct actors in AuditEvent"
+                    sub="Unique users with recorded activity"
                     tone="purple"
                   />
                   <SuperAdminKpiCard
@@ -253,7 +262,7 @@ function AnalyticsContent() {
                   icon={Clock}
                   label="Median Time to First Session"
                   value={formatMedian(data.activation?.medianHoursToFirstSession)}
-                  sub="Org creation → first DelegatedSession"
+                  sub="Org creation → first delegated session"
                   tone="amber"
                 />
               </div>
@@ -354,14 +363,20 @@ function AnalyticsContent() {
                         key={`${r.orgId}-${idx}`}
                         className="px-5 py-3 flex items-center justify-between gap-4 text-xs"
                       >
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex items-center gap-2.5 flex-wrap">
                           <SuperAdminBadge
                             tone={r.status === 'PAST_DUE' ? 'red' : 'amber'}
                           >
-                            {r.status}
+                            {formatEnumLabel(r.status)}
                           </SuperAdminBadge>
-                          <span className="ml-2 text-[#1D1D1F] dark:text-[#F5F5F7]">
-                            {r.reason}
+                          <Link
+                            href={`/superadmin/organizations/${r.orgId}`}
+                            className="font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] hover:text-[#0071E3] transition-colors whitespace-nowrap"
+                          >
+                            {r.orgName || 'Organization'}
+                          </Link>
+                          <span className="text-[#6E6E73] dark:text-[#AEAEB2] truncate">
+                            {formatGatewayReason(r.reason)}
                           </span>
                         </div>
                         <span className="text-[11px] text-[#86868B] font-number flex-shrink-0">

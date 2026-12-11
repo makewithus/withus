@@ -4,7 +4,10 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { SuperAdminController } from './super-admin.controller';
-import { SuperAdminService } from './super-admin.service';
+import {
+  SuperAdminService,
+  formatGatewayErrorSummary,
+} from './super-admin.service';
 
 function createMockPrisma() {
   return {
@@ -227,5 +230,27 @@ describe('SuperAdminService & SuperAdminController', () => {
     expect(itr?.activePresenceCount).toBe(1);
     expect(itr?.vaultCount).toBe(1);
     expect(github?.otpSupport).toBe(true);
+  });
+
+  it('sanitizes raw HDFC gateway payloads and cryptic codes into human-readable summaries', () => {
+    const rawHdfcFull =
+      'HDFC API POST /txns returned 400: {"error_info":{"request_id":"73fd1999-e8df-474c-af5e-2cf289c7a099","fields":[{"field_name":"merchant_id","reason":"Field required but not passed."}],"code":"MISSING_MANDATORY_PARAMETER","category":"USER"}}';
+    const rawHdfcTruncated =
+      'HDFC API POST /txns returned 400: {"error_info":{"request_id":"73fd1999-e8df-474c-af5e-2cf289c7a099","fields":[{"field_name":"merchant_id","reason":"Field required but not passed."}],"code":"MISSING_MANDATORY_PARAMETER","category":"US';
+
+    expect(formatGatewayErrorSummary(rawHdfcFull)).toBe(
+      'Payment gateway configuration issue: missing merchant id',
+    );
+    expect(formatGatewayErrorSummary(rawHdfcTruncated)).toBe(
+      'Payment gateway configuration issue: missing merchant id',
+    );
+    expect(formatGatewayErrorSummary('AUTHORIZATION_FAILED')).toBe(
+      'Payment authorization failed',
+    );
+    expect(formatGatewayErrorSummary('User requested cancellation')).toBe(
+      'User requested cancellation',
+    );
+    expect(formatGatewayErrorSummary('')).toBeNull();
+    expect(formatGatewayErrorSummary(null)).toBeNull();
   });
 });

@@ -13,6 +13,10 @@ import {
   SuperAdminEmptyBlock,
   SuperAdminRefreshButton,
   formatInr,
+  formatGatewayReason,
+  formatEnumLabel,
+  formatPlatformLabel,
+  formatAuditAction,
   getErrorMessage,
 } from '../../../../components/super-admin/SuperAdminUi';
 import {
@@ -233,7 +237,7 @@ export default function OrgDetailPage() {
                   {org.name}
                 </h1>
                 <SuperAdminBadge tone={sub?.plan && sub.plan !== 'FREE' ? 'blue' : 'neutral'}>
-                  {sub?.plan || 'FREE'}
+                  {formatEnumLabel(sub?.plan || 'FREE')}
                 </SuperAdminBadge>
               </div>
               {org.isActive ? (
@@ -246,7 +250,9 @@ export default function OrgDetailPage() {
                 </SuperAdminBadge>
               )}
             </div>
-            <p className="text-xs font-mono text-[#86868B] mt-0.5">/{org.slug}</p>
+            <p className="text-xs text-[#86868B] mt-0.5">
+              Workspace Handle: <span className="font-medium">{org.slug}</span>
+            </p>
             <div className="flex flex-wrap gap-x-5 gap-y-1 mt-3 text-xs text-[#86868B]">
               <span>
                 Created:{' '}
@@ -306,11 +312,10 @@ export default function OrgDetailPage() {
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors ${
-                active
-                  ? 'border-[#0071E3] text-[#0071E3]'
-                  : 'border-transparent text-[#86868B] hover:text-[#1D1D1F] dark:hover:text-[#F5F5F7]'
-              }`}
+              className={`flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors ${active
+                ? 'border-[#0071E3] text-[#0071E3]'
+                : 'border-transparent text-[#86868B] hover:text-[#1D1D1F] dark:hover:text-[#F5F5F7]'
+                }`}
             >
               <Icon className="w-3.5 h-3.5" />
               {tab.label}
@@ -340,7 +345,9 @@ export default function OrgDetailPage() {
                           {v.name}
                         </span>
                         {v.platformId && (
-                          <SuperAdminBadge tone="blue">{v.platformId}</SuperAdminBadge>
+                          <SuperAdminBadge tone="blue">
+                            {formatPlatformLabel(v.platformId)}
+                          </SuperAdminBadge>
                         )}
                         {v.isolation === 'MEMBER_ISOLATED' && (
                           <SuperAdminBadge tone="purple">
@@ -377,12 +384,12 @@ export default function OrgDetailPage() {
                     className="py-2.5 flex items-start justify-between gap-3"
                   >
                     <div className="min-w-0">
-                      <p className="text-xs font-mono font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                        {e.action}
+                      <p className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                        {formatAuditAction(e.action)}
                       </p>
                       <p className="text-[11px] text-[#86868B]">
-                        {e.actor?.email || 'system'}
-                        {e.resourceType ? ` · ${e.resourceType}` : ''}
+                        {e.actor?.email || 'System'}
+                        {e.resourceType ? ` · ${formatEnumLabel(e.resourceType)}` : ''}
                       </p>
                     </div>
                     <span className="text-[11px] text-[#86868B] font-number whitespace-nowrap">
@@ -446,7 +453,7 @@ export default function OrgDetailPage() {
                       </td>
                       <td className="px-5 py-3.5 text-xs">
                         <SuperAdminBadge tone={m.role === 'OWNER' ? 'blue' : 'neutral'}>
-                          {m.role}
+                          {formatEnumLabel(m.role)}
                         </SuperAdminBadge>
                       </td>
                       <td className="px-5 py-3.5 text-xs">
@@ -510,11 +517,11 @@ export default function OrgDetailPage() {
                       className="hover:bg-[#F5F5F7]/60 dark:hover:bg-[#2C2C2E]/40 transition-colors"
                     >
                       <td className="px-5 py-3.5 text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                        {ic.provider}
+                        {formatPlatformLabel(ic.provider)}
                       </td>
                       <td className="px-5 py-3.5 text-xs">
                         <SuperAdminBadge tone={statusTone(ic.status)}>
-                          {ic.status}
+                          {formatEnumLabel(ic.status)}
                         </SuperAdminBadge>
                       </td>
                       <td className="px-5 py-3.5 text-xs text-[#86868B] font-number">
@@ -523,8 +530,8 @@ export default function OrgDetailPage() {
                       <td className="px-5 py-3.5 text-xs text-[#86868B] font-number">
                         {formatDate(ic.createdAt)}
                       </td>
-                      <td className="px-5 py-3.5 text-xs font-mono text-[#FF3B30]">
-                        {ic.lastError || '—'}
+                      <td className="px-5 py-3.5 text-xs text-[#D70015] dark:text-[#FF453A]">
+                        {ic.lastError ? formatGatewayReason(ic.lastError) : '—'}
                       </td>
                     </tr>
                   ))}
@@ -583,12 +590,12 @@ export default function OrgDetailPage() {
                         {a.requester?.email || 'Unknown user'}
                       </p>
                       <p className="text-[11px] text-[#86868B] mt-0.5 truncate">
-                        {a.reason || a.type}
+                        {a.reason || formatEnumLabel(a.type)}
                       </p>
                     </div>
                     <div className="flex items-center gap-3 flex-shrink-0">
                       <SuperAdminBadge tone={statusTone(a.status)}>
-                        {a.status}
+                        {formatEnumLabel(a.status)}
                       </SuperAdminBadge>
                       <span className="text-[11px] text-[#86868B] font-number">
                         {formatDateTime(a.createdAt)}
@@ -609,14 +616,18 @@ export default function OrgDetailPage() {
               <span className="text-[11px] text-[#86868B]">Current Plan</span>
               <div className="flex items-center gap-2">
                 <span className="text-xl font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                  {sub?.plan || 'FREE'}
+                  {formatEnumLabel(sub?.plan || 'FREE')}
                 </span>
                 {sub?.billingCycle && sub.plan !== 'FREE' && (
-                  <SuperAdminBadge tone="blue">{sub.billingCycle}</SuperAdminBadge>
+                  <SuperAdminBadge tone="blue">
+                    {formatEnumLabel(sub.billingCycle)}
+                  </SuperAdminBadge>
                 )}
               </div>
               <p className="text-[11px] text-[#86868B]">
-                {sub ? `${sub.currency} ${formatInr(sub.totalAmount)}/cycle` : 'No paid subscription row'}
+                {sub
+                  ? `${formatInr(sub.totalAmount)} / cycle (${sub.currency})`
+                  : 'Free plan (no active billing subscription)'}
               </p>
             </SuperAdminCard>
 
@@ -624,13 +635,21 @@ export default function OrgDetailPage() {
               <span className="text-[11px] text-[#86868B]">Billing Status</span>
               <div>
                 <SuperAdminBadge tone={statusTone(sub?.status || 'FREE')}>
-                  {sub?.status || 'FREE'}
+                  {formatEnumLabel(sub?.status || 'FREE')}
                 </SuperAdminBadge>
               </div>
-              <p className="text-[11px] text-[#86868B]">
-                {sub?.failureCount
-                  ? `${sub.failureCount} failures: ${sub.lastFailureReason || ''}`
-                  : 'Zero renewal failures'}
+              <p className="text-[11px] text-[#D70015] dark:text-[#FF453A] leading-relaxed">
+                {sub?.failureCount ? (
+                  <>
+                    <span className="font-semibold">
+                      {sub.failureCount}{' '}
+                      {sub.failureCount === 1 ? 'renewal failure' : 'renewal failures'}:
+                    </span>{' '}
+                    {formatGatewayReason(sub.lastFailureReason)}
+                  </>
+                ) : (
+                  <span className="text-[#86868B]">Zero renewal failures</span>
+                )}
               </p>
             </SuperAdminCard>
 
@@ -638,12 +657,14 @@ export default function OrgDetailPage() {
               <span className="text-[11px] text-[#86868B]">Compliance State</span>
               <div>
                 <SuperAdminBadge tone={statusTone(sub?.complianceState || 'COMPLIANT')}>
-                  {sub?.complianceState || 'COMPLIANT'}
+                  {formatEnumLabel(sub?.complianceState || 'COMPLIANT')}
                 </SuperAdminBadge>
               </div>
               <p className="text-[11px] text-[#86868B] truncate">
                 {sub?.selectedPlatforms?.length
-                  ? `Platforms: ${sub.selectedPlatforms.join(', ')}`
+                  ? `Platforms: ${sub.selectedPlatforms
+                      .map((p) => formatPlatformLabel(p))
+                      .join(', ')}`
                   : 'All eligible platforms'}
               </p>
             </SuperAdminCard>
@@ -691,9 +712,8 @@ export default function OrgDetailPage() {
                       ].map((h, i) => (
                         <th
                           key={h}
-                          className={`px-5 py-3 text-[11px] font-semibold text-[#86868B] uppercase tracking-wider ${
-                            i === 6 ? 'text-right' : 'text-left'
-                          }`}
+                          className={`px-5 py-3 text-[11px] font-semibold text-[#86868B] uppercase tracking-wider ${i === 6 ? 'text-right' : 'text-left'
+                            }`}
                         >
                           {h}
                         </th>
@@ -707,7 +727,7 @@ export default function OrgDetailPage() {
                           {p.hdfcOrderId}
                         </td>
                         <td className="px-5 py-3.5 text-xs text-[#86868B]">
-                          {p.type}
+                          {formatEnumLabel(p.type)}
                         </td>
                         <td className="px-5 py-3.5 text-xs font-semibold font-number text-[#1D1D1F] dark:text-[#F5F5F7]">
                           {formatInr(p.amount)}
@@ -717,13 +737,15 @@ export default function OrgDetailPage() {
                         </td>
                         <td className="px-5 py-3.5 text-xs">
                           <SuperAdminBadge tone={statusTone(p.status)}>
-                            {p.status}
+                            {formatEnumLabel(p.status)}
                           </SuperAdminBadge>
                         </td>
-                        <td className="px-5 py-3.5 text-xs text-[#86868B]">
+                        <td className="px-5 py-3.5 text-xs text-[#86868B] max-w-xs">
                           {p.refundedAmount
                             ? `Refunded ${formatInr(p.refundedAmount)}`
-                            : p.failureReason || '—'}
+                            : p.failureReason
+                              ? formatGatewayReason(p.failureReason)
+                              : '—'}
                         </td>
                         <td className="px-5 py-3.5 text-xs text-[#86868B] text-right font-number">
                           {formatDateTime(p.processedAt || p.createdAt)}

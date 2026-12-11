@@ -17,6 +17,8 @@ import {
   SuperAdminLoadingBlock,
   SuperAdminEmptyBlock,
   SuperAdminPagination,
+  formatAuditAction,
+  formatEnumLabel,
   getErrorMessage,
 } from '../../../components/super-admin/SuperAdminUi';
 import {
@@ -238,17 +240,17 @@ function UsersContent() {
                         key={e.id}
                         className="hover:bg-[#F5F5F7]/60 dark:hover:bg-[#2C2C2E]/40 transition-colors"
                       >
-                        <td className="px-5 py-3.5 text-xs font-mono font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                          {e.action}
+                        <td className="px-5 py-3.5 text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          {formatAuditAction(e.action)}
                         </td>
-                        <td className="px-5 py-3.5 text-xs font-mono text-[#86868B]">
+                        <td className="px-5 py-3.5 text-xs text-[#86868B]">
                           {e.actor?.email || 'System'}
                         </td>
                         <td className="px-5 py-3.5 text-xs text-[#1D1D1F] dark:text-[#F5F5F7]">
                           {e.organization?.name || '—'}
                         </td>
                         <td className="px-5 py-3.5 text-xs text-[#86868B]">
-                          {e.resourceType || '—'}
+                          {e.resourceType ? formatEnumLabel(e.resourceType) : '—'}
                         </td>
                         <td className="px-5 py-3.5 text-xs text-[#86868B] text-right font-number">
                           {formatDateTime(e.createdAt)}
