@@ -97,8 +97,11 @@ interface SubscriptionCustomerRow {
 
 interface SubscriptionPaymentRow {
   id: string;
+  gatewayProvider?: string;
   hdfcOrderId: string;
   hdfcTxnId?: string | null;
+  razorpayPaymentId?: string | null;
+  razorpayOrderId?: string | null;
   type: string;
   amount: number;
   refundedAmount?: number | null;
@@ -231,7 +234,7 @@ function SubscriptionsContent() {
   return (
     <div className="max-w-7xl mx-auto space-y-6">
       <SuperAdminPageHeader
-        eyebrow="HDFC SMARTGATEWAY BILLING"
+        eyebrow="PAYMENT GATEWAY BILLING"
         title="Subscriptions & Revenue"
         description="Real-time subscription tiers, INR billing ledger, compliance locks, and churn tracking."
         actions={
@@ -260,7 +263,7 @@ function SubscriptionsContent() {
       {error && <SuperAdminErrorBanner message={error} onRetry={fetchData} />}
 
       {loading && !data ? (
-        <SuperAdminLoadingBlock label="Loading billing and HDFC payment ledger..." />
+        <SuperAdminLoadingBlock label="Loading billing and payment ledger..." />
       ) : !summary ? null : (
         <>
           {activeTab === 'overview' && (
@@ -562,7 +565,7 @@ function SubscriptionsContent() {
               <SuperAdminCard className="overflow-hidden">
                 <div className="px-5 py-3.5 border-b border-[#E5E5EA] dark:border-[#2C2C2E] flex items-center justify-between">
                   <h2 className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                    Recent HDFC SmartGateway Payment Ledger
+                    Recent Payment Gateway Ledger
                   </h2>
                   <span className="text-xs text-[#86868B] font-number">
                     Latest {payments.length} of {data.payments.total}
@@ -571,7 +574,7 @@ function SubscriptionsContent() {
                 {payments.length === 0 ? (
                   <SuperAdminEmptyBlock
                     title="No payment transactions recorded yet"
-                    description="HDFC checkout orders, mandate renewals, and refunds will appear here automatically."
+                    description="Gateway checkout orders, subscription renewals, and refunds will appear here automatically."
                   />
                 ) : (
                   <div className="overflow-x-auto">
@@ -606,12 +609,19 @@ function SubscriptionsContent() {
                             className="hover:bg-[#F5F5F7]/60 dark:hover:bg-[#2C2C2E]/40 transition-colors"
                           >
                             <td className="px-5 py-3.5 whitespace-nowrap">
-                              <p className="text-xs font-mono font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
-                                {p.hdfcOrderId}
-                              </p>
-                              {p.hdfcTxnId && (
+                              <div className="flex items-center gap-1.5">
+                                <p className="text-xs font-mono font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                  {p.hdfcOrderId}
+                                </p>
+                                {p.gatewayProvider && (
+                                  <SuperAdminBadge tone={p.gatewayProvider === 'RAZORPAY' ? 'blue' : 'neutral'}>
+                                    {formatEnumLabel(p.gatewayProvider)}
+                                  </SuperAdminBadge>
+                                )}
+                              </div>
+                              {(p.razorpayPaymentId || p.hdfcTxnId) && (
                                 <p className="text-[10px] font-mono text-[#86868B]">
-                                  txn: {p.hdfcTxnId}
+                                  ref: {p.razorpayPaymentId || p.hdfcTxnId}
                                 </p>
                               )}
                             </td>

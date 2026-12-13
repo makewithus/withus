@@ -80,23 +80,32 @@ export class SubscriptionService {
     opts: {
       plan: PlanTier;
       billingCycle: BillingCycle;
-      hdfcCustomerId: string;
-      hdfcMandateId: string;
+      gatewayProvider?: 'HDFC' | 'RAZORPAY';
+      hdfcCustomerId?: string | null;
+      hdfcMandateId?: string | null;
+      razorpayCustomerId?: string | null;
+      razorpaySubscriptionId?: string | null;
+      razorpayPlanId?: string | null;
       baseAmount: number;
       extraUsers: number;
       extraUserRate: number;
       totalAmount: number;
     },
   ): Promise<Subscription> {
+    const provider = opts.gatewayProvider ?? 'HDFC';
     return this.prisma.subscription.upsert({
       where: { organizationId },
       create: {
         organizationId,
         status: 'PENDING',
+        gatewayProvider: provider,
         plan: opts.plan,
         billingCycle: opts.billingCycle,
-        hdfcCustomerId: opts.hdfcCustomerId,
-        hdfcMandateId: opts.hdfcMandateId,
+        hdfcCustomerId: opts.hdfcCustomerId ?? null,
+        hdfcMandateId: opts.hdfcMandateId ?? null,
+        razorpayCustomerId: opts.razorpayCustomerId ?? null,
+        razorpaySubscriptionId: opts.razorpaySubscriptionId ?? null,
+        razorpayPlanId: opts.razorpayPlanId ?? null,
         baseAmount: opts.baseAmount,
         extraUsers: opts.extraUsers,
         extraUserRate: opts.extraUserRate,
@@ -104,10 +113,14 @@ export class SubscriptionService {
       },
       update: {
         status: 'PENDING',
+        gatewayProvider: provider,
         plan: opts.plan,
         billingCycle: opts.billingCycle,
-        hdfcCustomerId: opts.hdfcCustomerId,
-        hdfcMandateId: opts.hdfcMandateId,
+        hdfcCustomerId: opts.hdfcCustomerId ?? null,
+        hdfcMandateId: opts.hdfcMandateId ?? null,
+        razorpayCustomerId: opts.razorpayCustomerId ?? null,
+        razorpaySubscriptionId: opts.razorpaySubscriptionId ?? null,
+        razorpayPlanId: opts.razorpayPlanId ?? null,
         baseAmount: opts.baseAmount,
         extraUsers: opts.extraUsers,
         extraUserRate: opts.extraUserRate,
@@ -197,7 +210,11 @@ export class SubscriptionService {
       where: { organizationId },
       data: {
         status: 'EXPIRED',
+        // [HDFC CODE PRESERVED FOR FUTURE USE]
         hdfcMandateId: null, // Mandate has been revoked
+        razorpaySubscriptionId: null,
+        razorpayPlanId: null,
+        razorpayPaymentMethod: null,
         currentPeriodEnd: null,
         graceUntil: null,
         // ── Downgrade compliance reset ─────────────────────────────────────
@@ -226,16 +243,16 @@ export class SubscriptionService {
 
   /**
    * Find all subscriptions due for renewal within the next N hours.
-   * The 26-hour window satisfies HDFC's 25-hour minimum lead time requirement.
+   * Covers legacy HDFC mandates (26h lead time) and Razorpay Subscriptions / one-time orders.
    */
   async findDueForRenewal(windowHours = 26): Promise<Subscription[]> {
     const deadline = new Date(Date.now() + windowHours * 60 * 60 * 1000);
     return this.prisma.subscription.findMany({
       where: {
         status: 'ACTIVE',
-        hdfcMandateId: { not: null },
         cancelledAt: null,
         currentPeriodEnd: { lte: deadline },
+        OR: [{ hdfcMandateId: { not: null } }, { gatewayProvider: 'RAZORPAY' }],
       },
       take: 50, // Process in batches — remainder handled next sweep
     });
@@ -249,8 +266,11 @@ export class SubscriptionService {
     return this.prisma.subscription.findMany({
       where: {
         status: 'PAST_DUE',
-        hdfcMandateId: { not: null },
         graceUntil: { gt: now },
+        OR: [
+          { hdfcMandateId: { not: null } },
+          { razorpaySubscriptionId: { not: null } },
+        ],
       },
       take: 50,
     });

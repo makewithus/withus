@@ -8,6 +8,9 @@ import { BillingReconciliationScheduler } from './billing.reconciliation.schedul
 import { HdfcGatewayService } from './hdfc/hdfc-gateway.service';
 import { HdfcSignatureService } from './hdfc/hdfc-signature.service';
 import { HdfcWebhookGuard } from './hdfc/hdfc-webhook.guard';
+import { RazorpayGatewayService } from './razorpay/razorpay-gateway.service';
+import { RazorpaySignatureService } from './razorpay/razorpay-signature.service';
+import { RazorpayWebhookGuard } from './razorpay/razorpay-webhook.guard';
 import { SubscriptionService } from './subscription/subscription.service';
 import { EntitlementService } from './subscription/entitlement.service';
 
@@ -31,10 +34,14 @@ import { EntitlementService } from './subscription/entitlement.service';
   ],
   controllers: [BillingController],
   providers: [
-    // HDFC infrastructure
+    // [HDFC CODE PRESERVED FOR FUTURE USE]
     HdfcGatewayService,
     HdfcSignatureService,
     HdfcWebhookGuard,
+    // Razorpay gateway infrastructure
+    RazorpayGatewayService,
+    RazorpaySignatureService,
+    RazorpayWebhookGuard,
     // Subscription CRUD and entitlements
     SubscriptionService,
     EntitlementService,

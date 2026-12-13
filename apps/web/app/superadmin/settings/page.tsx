@@ -61,6 +61,10 @@ interface RuntimeSettingsResponse {
   };
   services: {
     emailTransport: string;
+    billingProvider?: 'razorpay' | 'hdfc';
+    razorpayConfigured?: boolean;
+    razorpayEnvironment?: string;
+    razorpayMode?: string;
     hdfcConfigured: boolean;
     hdfcEnvironment: string;
     supportedPlatformsCount: number;
@@ -184,15 +188,38 @@ export default function SettingsPage() {
               note="Used for password resets, invitations, and approval notifications"
             />
             <SettingRow
-              label="HDFC SmartGateway Billing"
+              label="Active Payment Gateway"
+              value={
+                <SuperAdminBadge tone="blue">
+                  {data.services?.billingProvider === 'razorpay'
+                    ? 'Razorpay'
+                    : 'HDFC SmartGateway'}
+                </SuperAdminBadge>
+              }
+              note="Configured billing provider routing new workspace checkouts"
+            />
+            <SettingRow
+              label="Razorpay Billing Gateway"
               value={
                 <SuperAdminBadge
-                  tone={data.services?.hdfcConfigured ? 'green' : 'amber'}
+                  tone={data.services?.razorpayConfigured ? 'green' : 'amber'}
+                >
+                  {formatEnumLabel(data.services?.razorpayEnvironment || 'Not Configured')}
+                </SuperAdminBadge>
+              }
+              note={`Mode: ${formatEnumLabel(data.services?.razorpayMode || 'subscriptions')} · Webhook HMAC verification & reconciliation active`}
+            />
+            {/* [HDFC CODE PRESERVED FOR FUTURE USE] */}
+            <SettingRow
+              label="HDFC SmartGateway (Preserved)"
+              value={
+                <SuperAdminBadge
+                  tone={data.services?.hdfcConfigured ? 'green' : 'neutral'}
                 >
                   {formatEnumLabel(data.services?.hdfcEnvironment)}
                 </SuperAdminBadge>
               }
-              note="Recurring mandate checkout, HMAC verification & reconciliation schedulers"
+              note="Dormant HDFC SmartGateway configuration preserved for future re-activation"
             />
             <SettingRow
               label="Official Vault Platform Catalog"

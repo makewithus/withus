@@ -372,3 +372,36 @@ html.lenis body {
   background: rgba(255, 255, 255, 0.45);
 }
 
+/* ── Standalone Payment Receipt Print Layout ────────────────────────────── */
+#withus-printable-receipt {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm;
+  }
+
+  body.withus-receipt-print {
+    background: #ffffff !important;
+    color: #111827 !important;
+  }
+
+  body.withus-receipt-print > *:not(#withus-printable-receipt) {
+    display: none !important;
+  }
+
+  body.withus-receipt-print #withus-printable-receipt {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 24px 28px !important;
+    background: #ffffff !important;
+    color: #111827 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+}
+

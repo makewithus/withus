@@ -49,18 +49,21 @@ export function csrfMiddleware(
     req.path.includes('/auth/forgot-password') ||
     req.path.includes('/auth/reset-password');
 
-  // HDFC return URL and webhook are public endpoints — HDFC never sends a CSRF token.
-  // billing/return: browser redirect from HDFC after payment.
-  // billing/webhook: server-to-server POST from HDFC (authenticated via Basic Auth separately).
-  const isHdfcEndpoint =
+  // Gateway return URLs and webhooks are public endpoints — gateways never send a CSRF token.
+  // billing/return & billing/razorpay/return: browser redirects after payment.
+  // billing/webhook & billing/razorpay/webhook: server-to-server POSTs (verified separately via Basic Auth / HMAC).
+  // [HDFC CODE PRESERVED FOR FUTURE USE]
+  const isGatewayEndpoint =
     req.path.includes('/billing/return') ||
-    req.path.includes('/billing/webhook');
+    req.path.includes('/billing/webhook') ||
+    req.path.includes('/billing/razorpay/return') ||
+    req.path.includes('/billing/razorpay/webhook');
 
   if (
     safeMethods.includes(req.method) ||
     isExtensionWithBearer ||
     isAuthEndpoint ||
-    isHdfcEndpoint
+    isGatewayEndpoint
   ) {
     return next();
   }

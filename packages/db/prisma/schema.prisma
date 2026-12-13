@@ -621,11 +621,17 @@ model Subscription {
   status         SubscriptionStatus @default(FREE)
   currency       String             @default("INR")
 
-  // ── HDFC identifiers ──────────────────────────────────────────────────────
+  // ── Gateway Provider & HDFC identifiers ───────────────────────────────────
+  // [HDFC CODE PRESERVED FOR FUTURE USE]
   // hdfcMandateId: set once after mandate registration; stable across executions
   // hdfcCustomerId: our generated customer ID sent to HDFC (e.g. "cust-<orgId8>")
-  hdfcMandateId  String?
-  hdfcCustomerId String?
+  gatewayProvider        String  @default("HDFC") // "HDFC" | "RAZORPAY"
+  hdfcMandateId          String?
+  hdfcCustomerId         String?
+  razorpaySubscriptionId String? @unique
+  razorpayCustomerId     String?
+  razorpayPlanId         String?
+  razorpayPaymentMethod  String? // e.g. "card", "upi", "emandate"
 
   // ── Amount snapshot at last billing calculation ───────────────────────────
   // Recalculated server-side at each renewal; never trusted from client
@@ -664,22 +670,30 @@ model Subscription {
 
   @@index([organizationId])
   @@index([hdfcMandateId])
+  @@index([razorpaySubscriptionId])
   @@index([status])
   @@index([currentPeriodEnd]) // Renewal scheduler: WHERE currentPeriodEnd < now + 26h
 }
 
-/// Immutable payment ledger — one row per HDFC transaction.
+/// Immutable payment ledger — one row per gateway transaction (HDFC or Razorpay).
 model Payment {
   id             String        @id @default(uuid())
   subscriptionId String
   type           PaymentType
   status         PaymentStatus @default(PENDING)
 
-  // ── HDFC transaction identifiers ─────────────────────────────────────────
-  // hdfcOrderId: our generated unique order ID (max 21 chars, alphanumeric)
-  // hdfcTxnId:   HDFC's internal txn ID from Order Status response
-  hdfcOrderId String  @unique // Idempotency key — checked before processing
-  hdfcTxnId   String? @unique // Set once HDFC confirms the transaction
+  // ── Gateway & Transaction identifiers ────────────────────────────────────
+  // [HDFC CODE PRESERVED FOR FUTURE USE]
+  // hdfcOrderId: our generated unique internal order reference (max 21 chars)
+  // hdfcTxnId:   HDFC's internal txn ID (nullable; preserved for HDFC records)
+  gatewayProvider        String  @default("HDFC") // "HDFC" | "RAZORPAY"
+  hdfcOrderId            String  @unique // Idempotency key — checked before processing
+  hdfcTxnId              String? @unique // Set once HDFC confirms the transaction
+  razorpayOrderId        String? @unique
+  razorpayPaymentId      String? @unique
+  razorpaySubscriptionId String?
+  razorpayInvoiceId      String?
+  razorpayPaymentLinkId  String?
 
   // ── Amount snapshot at time of execution ─────────────────────────────────
   amount        Int // Charged amount in INR
@@ -702,6 +716,20 @@ model Payment {
 
   @@index([subscriptionId])
   @@index([hdfcOrderId]) // Return URL + webhook idempotency lookups
+  @@index([razorpaySubscriptionId])
   @@index([status])
   @@index([type])
+}
+
+/// Cached external billing plan mapping (e.g., Razorpay Plan ID per tier + cycle + seat total).
+model BillingGatewayPlan {
+  id             String       @id @default(uuid())
+  provider       String // "RAZORPAY"
+  plan           PlanTier
+  billingCycle   BillingCycle
+  amountInr      Int
+  externalPlanId String       @unique
+  createdAt      DateTime     @default(now())
+
+  @@unique([provider, plan, billingCycle, amountInr])
 }

@@ -42,15 +42,65 @@ export function useOrgSubscription(orgId: string | null) {
 }
 
 /**
+ * Loads the official Razorpay Checkout.js script once when Razorpay is active.
+ */
+export function loadRazorpayCheckoutScript(): Promise<boolean> {
+  if (typeof window === 'undefined') return Promise.resolve(false);
+  if ((window as unknown as { Razorpay?: unknown }).Razorpay) {
+    return Promise.resolve(true);
+  }
+  return new Promise((resolve) => {
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src="https://checkout.razorpay.com/v1/checkout.js"]',
+    );
+    if (existing) {
+      if (existing.dataset.loaded === 'true') {
+        resolve(true);
+        return;
+      }
+      if (existing.dataset.error === 'true') {
+        existing.remove();
+      } else {
+        existing.addEventListener('load', () => resolve(true), { once: true });
+        existing.addEventListener('error', () => resolve(false), { once: true });
+        return;
+      }
+    }
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => {
+      script.dataset.loaded = 'true';
+      resolve(true);
+    };
+    script.onerror = () => {
+      script.dataset.error = 'true';
+      script.remove();
+      resolve(false);
+    };
+    document.body.appendChild(script);
+  });
+}
+
+interface RazorpayHandlerResponse {
+  razorpay_payment_id: string;
+  razorpay_order_id?: string;
+  razorpay_subscription_id?: string;
+  razorpay_signature: string;
+}
+
+/**
  * useInitiatePayment
  *
- * Handles the payment initiation flow:
- * 1. Calls POST /billing/initiate with plan + billing cycle
- * 2. Redirects the browser to the HDFC payment link
+ * Handles the payment initiation flow for both Razorpay (modal + redirect fallback)
+ * and HDFC SmartGateway (preserved redirect link).
  *
  * Security: the backend calculates the actual amount — we only send plan/cycle.
  */
-export function useInitiatePayment(orgId: string | null) {
+export function useInitiatePayment(
+  orgId: string | null,
+  options?: { onSuccess?: (orderId: string) => void; onError?: (msg: string) => void },
+) {
   const [initiating, setInitiating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -61,19 +111,102 @@ export function useInitiatePayment(orgId: string | null) {
       setError(null);
       try {
         const result = await billingApi.initiatePayment(orgId, plan, billingCycle, phone);
-        // Redirect customer to HDFC checkout
+
+        if (result?.provider === 'razorpay' && result.keyId) {
+          const loaded = await loadRazorpayCheckoutScript();
+          const RzpCtor = (
+            window as unknown as {
+              Razorpay?: new (opts: Record<string, unknown>) => {
+                open: () => void;
+                on: (evt: string, cb: (res: { error?: { description?: string } }) => void) => void;
+              };
+            }
+          ).Razorpay;
+
+          if (!loaded || !RzpCtor) {
+            if (result.paymentLink) {
+              window.location.href = result.paymentLink;
+              return;
+            }
+            throw new Error('Could not load Razorpay checkout.');
+          }
+
+          const checkoutOptions: Record<string, unknown> = {
+            key: result.keyId,
+            name: result.name || 'WITHUS',
+            description: result.description || `${plan} (${billingCycle})`,
+            ...(result.subscriptionId
+              ? { subscription_id: result.subscriptionId }
+              : {
+                  order_id: result.gatewayOrderId,
+                  amount: result.amount,
+                  currency: result.currency || 'INR',
+                }),
+            prefill: result.prefill,
+            notes: { internalOrderId: result.orderId },
+            theme: { color: '#0071E3' },
+            modal: {
+              ondismiss: () => setInitiating(false),
+            },
+            handler: async (resp: RazorpayHandlerResponse) => {
+              try {
+                const verified = await billingApi.verifyRazorpayPayment(orgId, {
+                  internalOrderId: result.orderId,
+                  razorpay_payment_id: resp.razorpay_payment_id,
+                  razorpay_order_id: resp.razorpay_order_id,
+                  razorpay_subscription_id: resp.razorpay_subscription_id,
+                  razorpay_signature: resp.razorpay_signature,
+                });
+                setInitiating(false);
+                if (verified.success) {
+                  if (options?.onSuccess) {
+                    options.onSuccess(verified.orderId);
+                  } else {
+                    window.location.href = verified.redirectPath;
+                  }
+                } else {
+                  const msg = 'Payment verification is pending. Please refresh shortly.';
+                  setError(msg);
+                  options?.onError?.(msg);
+                }
+              } catch (verifyErr: unknown) {
+                const msg =
+                  (verifyErr as Error)?.message ?? 'Payment signature verification failed';
+                setError(msg);
+                options?.onError?.(msg);
+                setInitiating(false);
+              }
+            },
+          };
+
+          const rzp = new RzpCtor(checkoutOptions);
+          rzp.on('payment.failed', (failEvent) => {
+            const msg =
+              failEvent?.error?.description || 'Payment declined or cancelled.';
+            setError(msg);
+            options?.onError?.(msg);
+            setInitiating(false);
+          });
+          rzp.open();
+          return;
+        }
+
+        // [HDFC CODE PRESERVED FOR FUTURE USE]
+        // Redirect customer to HDFC checkout link (or hosted payment link)
         if (result && result.paymentLink) {
           window.location.href = result.paymentLink;
         } else {
           setError('Could not get payment link from server.');
+          setInitiating(false);
         }
       } catch (err: unknown) {
-        setError((err as Error).message ?? 'Failed to initiate payment');
+        const msg = (err as Error).message ?? 'Failed to initiate payment';
+        setError(msg);
+        options?.onError?.(msg);
         setInitiating(false);
       }
-      // Note: do not setInitiating(false) on success — browser is navigating away
     },
-    [orgId],
+    [orgId, options],
   );
 
   return { initiate, initiating, error };

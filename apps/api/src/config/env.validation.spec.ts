@@ -56,6 +56,73 @@ describe('Environment Validation', () => {
         'HDFC_API_KEY is required in production',
       );
     });
+
+    it('succeeds in production with BILLING_PROVIDER=razorpay and no HDFC variables', () => {
+      const config = {
+        ...baseValidConfig,
+        NODE_ENV: 'production',
+        BILLING_PROVIDER: 'razorpay',
+        RAZORPAY_KEY_ID: 'rzp_live_123',
+        RAZORPAY_KEY_SECRET: 'secret_123',
+        RAZORPAY_WEBHOOK_SECRET: 'whsec_123',
+        APP_URL: 'https://app.withus.example',
+        API_PUBLIC_URL: 'https://api.withus.example',
+      };
+      expect(() => validate(config)).not.toThrow();
+    });
+
+    describe('Razorpay public URLs in production', () => {
+      const rzpProd = {
+        ...baseValidConfig,
+        NODE_ENV: 'production',
+        BILLING_PROVIDER: 'razorpay',
+        RAZORPAY_KEY_ID: 'rzp_live_123',
+        RAZORPAY_KEY_SECRET: 'secret_123',
+        RAZORPAY_WEBHOOK_SECRET: 'whsec_123',
+      };
+
+      it('throws when APP_URL is missing', () => {
+        expect(() =>
+          validate({
+            ...rzpProd,
+            API_PUBLIC_URL: 'https://api.withus.example',
+          }),
+        ).toThrow('APP_URL is required in production');
+      });
+
+      it('throws when no API callback base URL is set', () => {
+        expect(() =>
+          validate({ ...rzpProd, APP_URL: 'https://app.withus.example' }),
+        ).toThrow('API_PUBLIC_URL (or RAZORPAY_RETURN_URL) is required');
+      });
+
+      it('accepts RAZORPAY_RETURN_URL or API_URL instead of API_PUBLIC_URL', () => {
+        const withApp = { ...rzpProd, APP_URL: 'https://app.withus.example' };
+        expect(() =>
+          validate({
+            ...withApp,
+            RAZORPAY_RETURN_URL:
+              'https://api.withus.example/api/v1/billing/razorpay/return',
+          }),
+        ).not.toThrow();
+        expect(() =>
+          validate({ ...withApp, API_URL: 'https://api.withus.example' }),
+        ).not.toThrow();
+      });
+    });
+
+    it('throws when BILLING_PROVIDER=razorpay in production is missing RAZORPAY_WEBHOOK_SECRET', () => {
+      const config = {
+        ...baseValidConfig,
+        NODE_ENV: 'production',
+        BILLING_PROVIDER: 'razorpay',
+        RAZORPAY_KEY_ID: 'rzp_live_123',
+        RAZORPAY_KEY_SECRET: 'secret_123',
+      };
+      expect(() => validate(config)).toThrow(
+        'RAZORPAY_WEBHOOK_SECRET is required in production',
+      );
+    });
   });
 
   describe('Non-Production Environments (Development/Test/UAT)', () => {

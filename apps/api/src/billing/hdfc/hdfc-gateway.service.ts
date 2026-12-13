@@ -38,14 +38,44 @@ export class HdfcGatewayService {
   private readonly merchantId: string;
   private readonly clientId: string;
   private readonly resellerId: string;
+  private readonly configured: boolean;
 
   constructor(private readonly config: ConfigService) {
-    this.baseUrl = this.config.getOrThrow<string>('HDFC_BASE_URL');
-    this.merchantId = this.config.getOrThrow<string>('HDFC_MERCHANT_ID');
-    this.clientId = this.config.getOrThrow<string>('HDFC_CLIENT_ID');
-    this.resellerId = this.config.getOrThrow<string>('HDFC_RESELLER_ID');
-    const apiKey = this.config.getOrThrow<string>('HDFC_API_KEY');
-    this.authHeader = `Basic ${Buffer.from(apiKey).toString('base64')}`;
+    // [HDFC CODE PRESERVED FOR FUTURE USE]
+    // Only require HDFC_* env vars when BILLING_PROVIDER === 'hdfc'; allows
+    // seamless coexistence while Razorpay is active without deleting HDFC code.
+    const provider =
+      typeof this.config.get === 'function'
+        ? (this.config.get<string>('BILLING_PROVIDER') ?? 'hdfc')
+            .trim()
+            .toLowerCase()
+        : 'hdfc';
+    const readCfg = (key: string): string => {
+      if (provider !== 'razorpay') {
+        return this.config.getOrThrow<string>(key);
+      }
+      try {
+        return typeof this.config.get === 'function'
+          ? (this.config.get<string>(key) ?? '')
+          : this.config.getOrThrow<string>(key);
+      } catch {
+        return '';
+      }
+    };
+
+    this.baseUrl = readCfg('HDFC_BASE_URL');
+    this.merchantId = readCfg('HDFC_MERCHANT_ID');
+    this.clientId = readCfg('HDFC_CLIENT_ID');
+    this.resellerId = readCfg('HDFC_RESELLER_ID');
+    const apiKey = readCfg('HDFC_API_KEY');
+    this.configured = Boolean(this.baseUrl && apiKey);
+    this.authHeader = apiKey
+      ? `Basic ${Buffer.from(apiKey).toString('base64')}`
+      : '';
+  }
+
+  isConfigured(): boolean {
+    return this.configured;
   }
 
   private get headers(): Record<string, string> {
@@ -65,6 +95,11 @@ export class HdfcGatewayService {
     isFormEncoded = false,
     timeoutMs?: number,
   ): Promise<T> {
+    if (!this.configured) {
+      throw new InternalServerErrorException(
+        'HDFC gateway is not configured in this environment',
+      );
+    }
     const url = `${this.baseUrl}${path}`;
 
     const requestHeaders = { ...this.headers };

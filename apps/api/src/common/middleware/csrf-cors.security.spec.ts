@@ -32,6 +32,8 @@ import { BillingController } from '../../billing/billing.controller';
 import { BillingService } from '../../billing/billing.service';
 import { EntitlementService } from '../../billing/subscription/entitlement.service';
 import { HdfcSignatureService } from '../../billing/hdfc/hdfc-signature.service';
+import { AuthorizationService } from '../../authorization/authorization.service';
+import { PolicyResolver } from '../../authorization/resolvers/policy.resolver';
 import { csrfMiddleware } from './csrf.middleware';
 
 // ── Make importing main.ts safe: record bootstrap() instead of starting the app ──
@@ -130,6 +132,9 @@ describe('F-001: real main.ts CORS + CSRF + JWT pipeline', () => {
         { provide: ConfigService, useValue: { get: () => publicKey } },
         { provide: BillingService, useValue: billingService },
         { provide: EntitlementService, useValue: {} },
+        // PermissionsGuard deps (org billing routes); not exercised by these gateway tests.
+        { provide: AuthorizationService, useValue: {} },
+        { provide: PolicyResolver, useValue: {} },
         {
           provide: HdfcSignatureService,
           useValue: {

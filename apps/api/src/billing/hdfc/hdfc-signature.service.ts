@@ -28,13 +28,31 @@ export class HdfcSignatureService {
   private readonly webhookPassword: string;
 
   constructor(private readonly config: ConfigService) {
-    this.responseKey = this.config.getOrThrow<string>('HDFC_RESPONSE_KEY');
-    this.webhookUsername = this.config.getOrThrow<string>(
-      'HDFC_WEBHOOK_USERNAME',
-    );
-    this.webhookPassword = this.config.getOrThrow<string>(
-      'HDFC_WEBHOOK_PASSWORD',
-    );
+    // [HDFC CODE PRESERVED FOR FUTURE USE]
+    // Keep HDFC signature verification dormant without crashing boot when
+    // BILLING_PROVIDER === 'razorpay'.
+    const provider =
+      typeof this.config.get === 'function'
+        ? (this.config.get<string>('BILLING_PROVIDER') ?? 'hdfc')
+            .trim()
+            .toLowerCase()
+        : 'hdfc';
+    const readCfg = (key: string): string => {
+      if (provider !== 'razorpay') {
+        return this.config.getOrThrow<string>(key);
+      }
+      try {
+        return typeof this.config.get === 'function'
+          ? (this.config.get<string>(key) ?? '')
+          : this.config.getOrThrow<string>(key);
+      } catch {
+        return '';
+      }
+    };
+
+    this.responseKey = readCfg('HDFC_RESPONSE_KEY');
+    this.webhookUsername = readCfg('HDFC_WEBHOOK_USERNAME');
+    this.webhookPassword = readCfg('HDFC_WEBHOOK_PASSWORD');
   }
 
   /**
@@ -54,6 +72,11 @@ export class HdfcSignatureService {
    * Logs a warning (not an error) on mismatch to avoid leaking info.
    */
   verifyReturnUrl(params: HdfcReturnUrlParams): boolean {
+    if (!this.responseKey) {
+      this.logger.warn('[HMAC] HDFC_RESPONSE_KEY is not configured');
+      return false;
+    }
+
     const { signature, signature_algorithm, ...rest } = params;
 
     if (!signature || !signature_algorithm) {
@@ -132,6 +155,11 @@ export class HdfcSignatureService {
    * We compare against HDFC_WEBHOOK_USERNAME and HDFC_WEBHOOK_PASSWORD.
    */
   verifyWebhookAuth(authorizationHeader: string | undefined): void {
+    if (!this.webhookUsername || !this.webhookPassword) {
+      throw new UnauthorizedException(
+        'HDFC webhook credentials are not configured',
+      );
+    }
     if (!authorizationHeader?.startsWith('Basic ')) {
       throw new UnauthorizedException(
         'Missing or invalid webhook Authorization header',

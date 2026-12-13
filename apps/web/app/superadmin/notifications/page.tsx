@@ -137,7 +137,7 @@ export default function NotificationsPage() {
       <SuperAdminPageHeader
         eyebrow="OPERATIONAL FEED"
         title="Notifications & Alerts"
-        description="Live operational alerts derived from integrations, failed sessions, HDFC payments, compliance locks, approvals, and recent admin activity."
+        description="Live operational alerts derived from integrations, failed sessions, gateway payments, compliance locks, approvals, and recent admin activity."
         actions={
           <SuperAdminRefreshButton loading={loading} onClick={fetchNotifications} />
         }

@@ -1250,8 +1250,12 @@ export class SuperAdminService {
           id: true,
           type: true,
           status: true,
+          gatewayProvider: true,
           hdfcOrderId: true,
           hdfcTxnId: true,
+          razorpayPaymentId: true,
+          razorpayOrderId: true,
+          razorpaySubscriptionId: true,
           amount: true,
           currency: true,
           seatsAtCharge: true,
@@ -2090,6 +2094,23 @@ export class SuperAdminService {
       .map((s) => s.trim())
       .filter(Boolean);
     const smtpHost = this.getConfigString('SMTP_HOST') || '';
+    const billingProvider =
+      (this.getConfigString('BILLING_PROVIDER') || 'hdfc')
+        .trim()
+        .toLowerCase() === 'razorpay'
+        ? 'razorpay'
+        : 'hdfc';
+    const rzpKeyId = this.getConfigString('RAZORPAY_KEY_ID') || '';
+    const rzpSecret = this.getConfigString('RAZORPAY_KEY_SECRET') || '';
+    const isRazorpayConfigured = Boolean(rzpKeyId && rzpSecret);
+    const razorpayMode =
+      (this.getConfigString('RAZORPAY_BILLING_MODE') || 'subscriptions')
+        .trim()
+        .toLowerCase() === 'orders'
+        ? 'orders'
+        : 'subscriptions';
+
+    // [HDFC CODE PRESERVED FOR FUTURE USE]
     const hdfcBaseUrl = this.getConfigString('HDFC_BASE_URL') || '';
     const isHdfcConfigured = Boolean(
       hdfcBaseUrl &&
@@ -2130,6 +2151,14 @@ export class SuperAdminService {
             : smtpHost
               ? 'Custom SMTP'
               : 'Development Ethereal / Unconfigured',
+        billingProvider,
+        razorpayConfigured: isRazorpayConfigured,
+        razorpayEnvironment: rzpKeyId.startsWith('rzp_live_')
+          ? 'Production'
+          : isRazorpayConfigured
+            ? 'Test Mode'
+            : 'Not Configured',
+        razorpayMode,
         hdfcConfigured: isHdfcConfigured,
         hdfcEnvironment: hdfcBaseUrl.includes('sandbox')
           ? 'Sandbox'
@@ -2544,10 +2573,13 @@ export class SuperAdminService {
         subscription: {
           select: {
             id: true,
+            gatewayProvider: true,
             plan: true,
             billingCycle: true,
             status: true,
             currency: true,
+            razorpaySubscriptionId: true,
+            razorpayPaymentMethod: true,
             baseAmount: true,
             extraUsers: true,
             extraUserRate: true,
@@ -2569,8 +2601,11 @@ export class SuperAdminService {
                 id: true,
                 type: true,
                 status: true,
+                gatewayProvider: true,
                 hdfcOrderId: true,
                 hdfcTxnId: true,
+                razorpayPaymentId: true,
+                razorpayOrderId: true,
                 amount: true,
                 currency: true,
                 seatsAtCharge: true,
