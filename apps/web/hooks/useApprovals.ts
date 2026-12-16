@@ -7,6 +7,8 @@ export function usePendingApprovals(orgId: string | null) {
     queryKey: ['approvals', 'pending', orgId],
     queryFn: () => (orgId ? approvalsApi.getPendingApprovals(orgId) : Promise.resolve([])),
     enabled: !!orgId,
+    refetchInterval: 5000,
+    refetchIntervalInBackground: false,
   });
 }
 
@@ -15,6 +17,8 @@ export function useMyRequests(orgId: string | null) {
     queryKey: ['approvals', 'requests', orgId],
     queryFn: () => (orgId ? approvalsApi.getMyRequests(orgId) : Promise.resolve([])),
     enabled: !!orgId,
+    refetchInterval: 5000,
+    refetchIntervalInBackground: false,
   });
 }
 

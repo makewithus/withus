@@ -8,6 +8,8 @@ import { useUpdateProfile, useChangePassword, useProfile } from '../../hooks/use
 import { useToast } from '../../components/common/Toast';
 import { Loader2, Building2, User, Lock, Eye, EyeOff, GitBranch } from 'lucide-react';
 import { hasPermission } from '../../lib/auth/permissions';
+import { EnterpriseSsoCard } from '../../components/settings/EnterpriseSsoCard';
+import { OtpApprovalToggle } from '../../components/settings/OtpApprovalToggle';
 
 export default function SettingsPage() {
   const { organization, refreshContext } = useAuth();
@@ -266,6 +268,11 @@ export default function SettingsPage() {
                     className="w-full px-3.5 py-2 rounded-lg text-xs bg-[#F5F5F7]/60 dark:bg-[#2C2C2E]/40 border border-[#E5E5EA] dark:border-[#38383A] text-[#86868B] dark:text-[#8E8E93] font-mono cursor-not-allowed"
                   />
                 </div>
+                {orgId && (
+                  <div className="pt-1">
+                    <OtpApprovalToggle orgId={orgId} variant="card-row" />
+                  </div>
+                )}
                 <div className="flex justify-start">
                   <button
                     type="submit"
@@ -310,6 +317,19 @@ export default function SettingsPage() {
                       'Not configured (set by Owner)'
                     }
                     className="w-full px-3.5 py-2 rounded-lg text-xs bg-[#F5F5F7]/60 dark:bg-[#2C2C2E]/40 border border-[#E5E5EA] dark:border-[#38383A] text-[#86868B] dark:text-[#8E8E93] cursor-not-allowed font-mono"
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>OTP Extraction Policy</label>
+                  <input
+                    type="text"
+                    readOnly
+                    value={
+                      (orgDetail?.otpApprovalRequired ?? organization?.otpApprovalRequired)
+                        ? 'Owner approval required before reading OTPs'
+                        : 'Automatic (silent extension extraction)'
+                    }
+                    className="w-full px-3.5 py-2 rounded-lg text-xs bg-[#F5F5F7]/60 dark:bg-[#2C2C2E]/40 border border-[#E5E5EA] dark:border-[#38383A] text-[#86868B] dark:text-[#8E8E93] cursor-not-allowed"
                   />
                 </div>
               </div>
@@ -384,6 +404,9 @@ export default function SettingsPage() {
             </div>
           </div>
         </div>
+
+        {/* ── Enterprise SSO (Owner Only) ── */}
+        {canUpdateOrg && orgId && <EnterpriseSsoCard orgId={orgId} />}
 
       </div>
     </DashboardShell>

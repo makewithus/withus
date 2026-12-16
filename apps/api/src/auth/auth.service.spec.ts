@@ -197,20 +197,28 @@ describe('AuthService', () => {
 
   describe('buildGoogleAuthUrl()', () => {
     it('should generate a Google OAuth URL with a CSRF nonce bound to state', () => {
-      const { url, csrf } = service.buildGoogleAuthUrl('/vaults');
-      expect(url).toContain('https://accounts.google.com/o/oauth2/v2/auth');
-      expect(url).toContain('response_type=code');
-      expect(url).toContain('scope=openid+email+profile');
-      expect(url).not.toContain('access_type=offline');
-      expect(new URL(url).searchParams.get('redirect_uri')).toBe(
-        'http://localhost:3000/api/v1/auth/google/callback',
-      );
+      const originalAppUrl = process.env.APP_URL;
+      delete process.env.APP_URL;
+      try {
+        const { url, csrf } = service.buildGoogleAuthUrl('/vaults');
+        expect(url).toContain('https://accounts.google.com/o/oauth2/v2/auth');
+        expect(url).toContain('response_type=code');
+        expect(url).toContain('scope=openid+email+profile');
+        expect(url).not.toContain('access_type=offline');
+        expect(new URL(url).searchParams.get('redirect_uri')).toBe(
+          'http://localhost:3000/api/v1/auth/google/callback',
+        );
 
-      const state = new URL(url).searchParams.get('state')!;
-      expect(AuthService.parseGoogleState(state)).toEqual({
-        csrf,
-        redirect: '/vaults',
-      });
+        const state = new URL(url).searchParams.get('state')!;
+        expect(AuthService.parseGoogleState(state)).toEqual({
+          csrf,
+          redirect: '/vaults',
+        });
+      } finally {
+        if (originalAppUrl !== undefined) {
+          process.env.APP_URL = originalAppUrl;
+        }
+      }
     });
 
     it('should drop unsafe redirects from state', () => {
@@ -221,7 +229,9 @@ describe('AuthService', () => {
 
     it('should fallback to production domain when NODE_ENV is production', () => {
       const originalEnv = process.env.NODE_ENV;
+      const originalAppUrl = process.env.APP_URL;
       process.env.NODE_ENV = 'production';
+      delete process.env.APP_URL;
       try {
         const { url } = service.buildGoogleAuthUrl('/vaults');
         expect(new URL(url).searchParams.get('redirect_uri')).toBe(
@@ -229,6 +239,9 @@ describe('AuthService', () => {
         );
       } finally {
         process.env.NODE_ENV = originalEnv;
+        if (originalAppUrl !== undefined) {
+          process.env.APP_URL = originalAppUrl;
+        }
       }
     });
   });

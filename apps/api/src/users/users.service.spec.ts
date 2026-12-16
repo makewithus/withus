@@ -17,6 +17,7 @@ describe('UsersService', () => {
     user: {
       findUnique: jest.fn(),
       create: jest.fn(),
+      update: jest.fn(),
     },
   };
 
@@ -67,6 +68,59 @@ describe('UsersService', () => {
         passwordHash: 'hash',
       });
       expect(result).toEqual(mockUser);
+    });
+  });
+
+  describe('updateOnboardingState()', () => {
+    it('records web tour completion while preserving mobile timestamps', async () => {
+      mockPrismaService.user.findUnique.mockResolvedValue({
+        id: 'uuid-1',
+        onboardingState: { mobileCompletedAt: '2026-12-01T00:00:00.000Z' },
+      });
+      mockPrismaService.user.update.mockImplementation(
+        async ({ data }: any) => ({
+          onboardingState: data.onboardingState,
+        }),
+      );
+
+      const res = await service.updateOnboardingState('uuid-1', {
+        surface: 'web',
+        status: 'completed',
+        version: 1,
+      });
+
+      expect(res.onboardingState.mobileCompletedAt).toBe(
+        '2026-12-01T00:00:00.000Z',
+      );
+      expect(typeof res.onboardingState.webCompletedAt).toBe('string');
+      expect(res.onboardingState.webSkippedAt).toBeNull();
+    });
+
+    it('clears web onboarding timestamps on reset without touching mobile', async () => {
+      mockPrismaService.user.findUnique.mockResolvedValue({
+        id: 'uuid-1',
+        onboardingState: {
+          webCompletedAt: '2026-12-10T00:00:00.000Z',
+          mobileCompletedAt: '2026-12-01T00:00:00.000Z',
+        },
+      });
+      mockPrismaService.user.update.mockImplementation(
+        async ({ data }: any) => ({
+          onboardingState: data.onboardingState,
+        }),
+      );
+
+      const res = await service.updateOnboardingState('uuid-1', {
+        surface: 'web',
+        status: 'reset',
+        version: 1,
+      });
+
+      expect(res.onboardingState.webCompletedAt).toBeNull();
+      expect(res.onboardingState.webSkippedAt).toBeNull();
+      expect(res.onboardingState.mobileCompletedAt).toBe(
+        '2026-12-01T00:00:00.000Z',
+      );
     });
   });
 });

@@ -21,6 +21,7 @@ export interface OrganizationSession {
   name: string;
   slug?: string;
   role?: string;
+  otpApprovalRequired?: boolean;
   settings?: any;
 }
 

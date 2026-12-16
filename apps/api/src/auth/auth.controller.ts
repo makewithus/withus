@@ -227,6 +227,12 @@ export class AuthController {
     return this.authService.checkSessionStatus(token);
   }
 
+  @Get('providers')
+  @ApiOperation({ summary: 'List configured external sign-in providers' })
+  providers() {
+    return this.authService.getAvailableProviders();
+  }
+
   /**
    * GET /api/v1/auth/google
    * Redirects the browser to Google's consent screen. A random CSRF nonce is
@@ -322,8 +328,214 @@ export class AuthController {
   @Get('session')
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Get the current session user and organization' })
-  async session(@Req() req: Request) {
-    return this.authService.getSessionContext((req as any).user.id);
+  async session(@Req() req: Request, @Query('orgId') preferredOrgId?: string) {
+    return this.authService.getSessionContext(
+      (req as any).user.id,
+      preferredOrgId,
+    );
+  }
+
+  /**
+   * GET /api/v1/auth/microsoft
+   * Redirects the browser to Microsoft Entra / MSA consent screen.
+   */
+  @Get('microsoft')
+  @ApiOperation({ summary: 'Initiate Microsoft OAuth login flow' })
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  microsoftAuth(
+    @Query('redirect') redirect: string,
+    @Query('client') client: string,
+    @Res() res: Response,
+  ) {
+    try {
+      const { url, csrf } = this.authService.buildMicrosoftAuthUrl(
+        redirect,
+        client,
+      );
+      res.cookie(MICROSOFT_STATE_COOKIE, csrf, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        path: MICROSOFT_STATE_COOKIE_PATH,
+        maxAge: 10 * 60 * 1000,
+      });
+      return res.redirect(url);
+    } catch (err: unknown) {
+      return res.redirect(`/login?error=${googleErrorCode(err)}`);
+    }
+  }
+
+  @Get('microsoft/callback')
+  @ApiOperation({ summary: 'Microsoft OAuth callback handler' })
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  async microsoftCallback(
+    @Query('code') code: string,
+    @Query('state') state: string,
+    @Query('error') error: string,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Ip() ip: string,
+  ) {
+    const expectedCsrf: string | undefined = (req as any).cookies?.[
+      MICROSOFT_STATE_COOKIE
+    ];
+    res.clearCookie(MICROSOFT_STATE_COOKIE, {
+      path: MICROSOFT_STATE_COOKIE_PATH,
+    });
+
+    if (error) {
+      const reason =
+        error === 'access_denied' ? 'microsoft_cancelled' : 'microsoft_failed';
+      return res.redirect(`/login?error=${reason}`);
+    }
+
+    const parsedState = AuthService.parseOAuthState(state);
+    if (
+      !code ||
+      !parsedState ||
+      !expectedCsrf ||
+      !safeEqual(parsedState.csrf, expectedCsrf)
+    ) {
+      return res.redirect('/login?error=microsoft_state_mismatch');
+    }
+
+    try {
+      const result = await this.authService.handleMicrosoftAuth(
+        code,
+        parsedState.redirect,
+        parsedState.csrf,
+        ip,
+        req.headers['user-agent'],
+      );
+      if (parsedState.client === 'mobile') {
+        const exchangeCode = await this.authService.issueMobileExchangeCode({
+          userId: result.userId,
+          redirect: result.redirect,
+          isNewUser: result.isNewUser,
+          preferredOrganizationId: result.preferredOrganizationId,
+          provider: 'microsoft',
+        });
+        return res.redirect(
+          `/m/oauth-callback.html?sso_code=${encodeURIComponent(exchangeCode)}&provider=microsoft`,
+        );
+      }
+      this.setAuthCookies(res, result.accessToken, result.refreshToken);
+      const params = new URLSearchParams({
+        provider: 'microsoft',
+        redirect: result.redirect,
+      });
+      if (result.isNewUser) params.set('new', '1');
+      return res.redirect(`/auth/callback/sso?${params.toString()}`);
+    } catch (err: unknown) {
+      if (!(err instanceof GoogleOAuthError)) {
+        this.logger.error('Microsoft OAuth callback failed', err as Error);
+      }
+      const params = new URLSearchParams({ error: googleErrorCode(err) });
+      if (parsedState.redirect !== '/dashboard') {
+        params.set('redirect', parsedState.redirect);
+      }
+      return res.redirect(`/login?${params.toString()}`);
+    }
+  }
+
+  /**
+   * GET /api/v1/auth/github
+   * Redirects the browser to GitHub OAuth consent screen.
+   */
+  @Get('github')
+  @ApiOperation({ summary: 'Initiate GitHub OAuth login flow' })
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  githubAuth(
+    @Query('redirect') redirect: string,
+    @Query('client') client: string,
+    @Res() res: Response,
+  ) {
+    try {
+      const { url, csrf } = this.authService.buildGithubAuthUrl(
+        redirect,
+        client,
+      );
+      res.cookie(GITHUB_STATE_COOKIE, csrf, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        path: GITHUB_STATE_COOKIE_PATH,
+        maxAge: 10 * 60 * 1000,
+      });
+      return res.redirect(url);
+    } catch (err: unknown) {
+      return res.redirect(`/login?error=${googleErrorCode(err)}`);
+    }
+  }
+
+  @Get('github/callback')
+  @ApiOperation({ summary: 'GitHub OAuth callback handler' })
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  async githubCallback(
+    @Query('code') code: string,
+    @Query('state') state: string,
+    @Query('error') error: string,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Ip() ip: string,
+  ) {
+    const expectedCsrf: string | undefined = (req as any).cookies?.[
+      GITHUB_STATE_COOKIE
+    ];
+    res.clearCookie(GITHUB_STATE_COOKIE, { path: GITHUB_STATE_COOKIE_PATH });
+
+    if (error) {
+      const reason =
+        error === 'access_denied' ? 'github_cancelled' : 'github_failed';
+      return res.redirect(`/login?error=${reason}`);
+    }
+
+    const parsedState = AuthService.parseOAuthState(state);
+    if (
+      !code ||
+      !parsedState ||
+      !expectedCsrf ||
+      !safeEqual(parsedState.csrf, expectedCsrf)
+    ) {
+      return res.redirect('/login?error=github_state_mismatch');
+    }
+
+    try {
+      const result = await this.authService.handleGithubAuth(
+        code,
+        parsedState.redirect,
+        ip,
+        req.headers['user-agent'],
+      );
+      if (parsedState.client === 'mobile') {
+        const exchangeCode = await this.authService.issueMobileExchangeCode({
+          userId: result.userId,
+          redirect: result.redirect,
+          isNewUser: result.isNewUser,
+          preferredOrganizationId: result.preferredOrganizationId,
+          provider: 'github',
+        });
+        return res.redirect(
+          `/m/oauth-callback.html?sso_code=${encodeURIComponent(exchangeCode)}&provider=github`,
+        );
+      }
+      this.setAuthCookies(res, result.accessToken, result.refreshToken);
+      const params = new URLSearchParams({
+        provider: 'github',
+        redirect: result.redirect,
+      });
+      if (result.isNewUser) params.set('new', '1');
+      return res.redirect(`/auth/callback/sso?${params.toString()}`);
+    } catch (err: unknown) {
+      if (!(err instanceof GoogleOAuthError)) {
+        this.logger.error('GitHub OAuth callback failed', err as Error);
+      }
+      const params = new URLSearchParams({ error: googleErrorCode(err) });
+      if (parsedState.redirect !== '/dashboard') {
+        params.set('redirect', parsedState.redirect);
+      }
+      return res.redirect(`/login?${params.toString()}`);
+    }
   }
 
   /**
@@ -366,6 +578,10 @@ export class AuthController {
 
 const GOOGLE_STATE_COOKIE = 'sdap_oauth_state';
 const GOOGLE_STATE_COOKIE_PATH = '/api/v1/auth/google';
+const MICROSOFT_STATE_COOKIE = 'sdap_ms_oauth_state';
+const MICROSOFT_STATE_COOKIE_PATH = '/api/v1/auth/microsoft';
+const GITHUB_STATE_COOKIE = 'sdap_gh_oauth_state';
+const GITHUB_STATE_COOKIE_PATH = '/api/v1/auth/github';
 
 function googleErrorCode(err: unknown): string {
   return err instanceof GoogleOAuthError ? err.code : 'google_failed';

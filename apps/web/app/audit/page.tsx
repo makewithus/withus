@@ -57,14 +57,22 @@ const ACTION_MAP: Record<string, ActionConfig> = {
   'approval.rejected':  { label: 'Approval Rejected',   icon: <X className="w-3.5 h-3.5" />,         color: 'text-red-700 dark:text-red-400',       bg: 'bg-red-50 dark:bg-red-950/30 border-red-200/50 dark:border-red-900/30' },
   'member.invited':     { label: 'Invitation Sent',     icon: <Mail className="w-3.5 h-3.5" />,      color: 'text-indigo-700 dark:text-indigo-400',     bg: 'bg-indigo-50 dark:bg-indigo-950/20 border-indigo-200/50 dark:border-indigo-900/30' },
   'member.joined':      { label: 'Member Joined',       icon: <UserPlus className="w-3.5 h-3.5" />,  color: 'text-emerald-700 dark:text-emerald-400', bg: 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200/50 dark:border-emerald-900/30' },
-  'user.login':         { label: 'Login',               icon: <LogIn className="w-3.5 h-3.5" />,     color: 'text-slate-700 dark:text-slate-300',   bg: 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700' },
-  'user.logout':        { label: 'Logout',              icon: <LogOut className="w-3.5 h-3.5" />,    color: 'text-slate-700 dark:text-slate-300',   bg: 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700' },
-  'mek.rotated':        { label: 'Key Rotated',         icon: <RefreshCw className="w-3.5 h-3.5" />, color: 'text-violet-700 dark:text-violet-400', bg: 'bg-violet-50 dark:bg-violet-950/30 border-violet-200/50 dark:border-violet-900/30' },
+  'user.login':                 { label: 'Login',                    icon: <LogIn className="w-3.5 h-3.5" />,     color: 'text-slate-700 dark:text-slate-300',       bg: 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700' },
+  'user.login.google':          { label: 'Google Sign-In',           icon: <LogIn className="w-3.5 h-3.5" />,     color: 'text-indigo-700 dark:text-indigo-400',     bg: 'bg-indigo-50 dark:bg-indigo-950/20 border-indigo-200/50 dark:border-indigo-900/30' },
+  'user.login.microsoft':       { label: 'Microsoft Sign-In',        icon: <LogIn className="w-3.5 h-3.5" />,     color: 'text-indigo-700 dark:text-indigo-400',     bg: 'bg-indigo-50 dark:bg-indigo-950/20 border-indigo-200/50 dark:border-indigo-900/30' },
+  'user.login.github':          { label: 'GitHub Sign-In',           icon: <LogIn className="w-3.5 h-3.5" />,     color: 'text-indigo-700 dark:text-indigo-400',     bg: 'bg-indigo-50 dark:bg-indigo-950/20 border-indigo-200/50 dark:border-indigo-900/30' },
+  'user.login.oidc':            { label: 'Company SSO (OIDC)',       icon: <Shield className="w-3.5 h-3.5" />,    color: 'text-indigo-700 dark:text-indigo-400',     bg: 'bg-indigo-50 dark:bg-indigo-950/20 border-indigo-200/50 dark:border-indigo-900/30' },
+  'user.login.saml':            { label: 'Company SSO (SAML)',       icon: <Shield className="w-3.5 h-3.5" />,    color: 'text-indigo-700 dark:text-indigo-400',     bg: 'bg-indigo-50 dark:bg-indigo-950/20 border-indigo-200/50 dark:border-indigo-900/30' },
+  'user.logout':                { label: 'Logout',                   icon: <LogOut className="w-3.5 h-3.5" />,    color: 'text-slate-700 dark:text-slate-300',       bg: 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700' },
+  'mek.rotated':                { label: 'Key Rotated',              icon: <RefreshCw className="w-3.5 h-3.5" />, color: 'text-violet-700 dark:text-violet-400',     bg: 'bg-violet-50 dark:bg-violet-950/30 border-violet-200/50 dark:border-violet-900/30' },
   // ─── Phase 2 events ─────────────────────────────────────────────────────────
   'session.revoke_all':         { label: 'Sessions Bulk Revoked',    icon: <ShieldOff className="w-3.5 h-3.5" />, color: 'text-red-700 dark:text-red-400',           bg: 'bg-red-50 dark:bg-red-950/30 border-red-200/50 dark:border-red-900/30' },
   'member.offboarded':          { label: 'Member Offboarded',        icon: <UserX className="w-3.5 h-3.5" />,     color: 'text-orange-700 dark:text-orange-400',     bg: 'bg-orange-50 dark:bg-orange-950/30 border-orange-200/50 dark:border-orange-900/30' },
   'integration.connected':      { label: 'Integration Connected',    icon: <Link className="w-3.5 h-3.5" />,      color: 'text-emerald-700 dark:text-emerald-400',  bg: 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200/50 dark:border-emerald-900/30' },
   'integration.disconnected':   { label: 'Integration Disconnected', icon: <Link2Off className="w-3.5 h-3.5" />,  color: 'text-slate-600 dark:text-slate-400',       bg: 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700' },
+  'organization.sso_updated':   { label: 'Company SSO Updated',      icon: <Shield className="w-3.5 h-3.5" />,    color: 'text-indigo-700 dark:text-indigo-400',     bg: 'bg-indigo-50 dark:bg-indigo-950/20 border-indigo-200/50 dark:border-indigo-900/30' },
+  'organization.sso_deleted':   { label: 'Company SSO Removed',      icon: <ShieldOff className="w-3.5 h-3.5" />, color: 'text-slate-600 dark:text-slate-400',       bg: 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700' },
+  'organization.otp_approval_updated': { label: 'OTP Policy Updated', icon: <Shield className="w-3.5 h-3.5" />,  color: 'text-indigo-700 dark:text-indigo-400',     bg: 'bg-indigo-50 dark:bg-indigo-950/20 border-indigo-200/50 dark:border-indigo-900/30' },
 };
 
 const FALLBACK_ACTION: ActionConfig = {
@@ -114,6 +122,8 @@ const ACTION_OPTIONS = [
   { value: 'member.offboarded', label: 'Member Offboarded' },
   { value: 'integration.connected', label: 'Integration Connected' },
   { value: 'integration.disconnected', label: 'Integration Disconnected' },
+  { value: 'organization.sso_updated', label: 'Company SSO Updated' },
+  { value: 'organization.otp_approval_updated', label: 'OTP Policy Updated' },
 ];
 
 // ─── Duration formatter ───────────────────────────────────────────────────────

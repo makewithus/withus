@@ -41,8 +41,12 @@ export function csrfMiddleware(
   }
   const isAuthEndpoint =
     req.path.includes('/auth/login') ||
-    // Mobile Google sign-in: body-only (Google ID token in, tokens out), sets no cookies.
+    // Mobile Google sign-in & SSO exchange: bearerless code/ID-token exchange, sets no cookies.
     req.path.includes('/auth/google/mobile') ||
+    req.path.includes('/auth/sso/mobile-exchange') ||
+    // Enterprise SSO domain discovery & SAML ACS POST (verified via X.509 XML signature + InResponseTo).
+    req.path.includes('/auth/sso/discover') ||
+    req.path.includes('/auth/sso/saml/acs') ||
     req.path.includes('/auth/logout') ||
     req.path.includes('/auth/refresh') ||
     req.path.includes('/auth/register') ||

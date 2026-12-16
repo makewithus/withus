@@ -154,13 +154,26 @@ export class OrganizationsService {
   }
 
   async update(userId: string, orgId: string, dto: UpdateOrganizationDto) {
-    return this.prisma.organization.update({
+    const updated = await this.prisma.organization.update({
       where: { id: orgId },
       data: {
         ...dto,
         updatedBy: userId,
       },
     });
+
+    if (dto.otpApprovalRequired !== undefined) {
+      this.eventEmitter.emit('audit.log', {
+        organizationId: orgId,
+        actorId: userId,
+        action: 'organization.otp_approval_updated',
+        resourceType: 'ORGANIZATION',
+        resourceId: orgId,
+        metadata: { otpApprovalRequired: dto.otpApprovalRequired },
+      });
+    }
+
+    return updated;
   }
 
   async invite(userId: string, orgId: string, email: string) {

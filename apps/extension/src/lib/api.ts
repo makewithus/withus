@@ -1,4 +1,4 @@
-import type { ExtensionSession, StoredAuth } from './types';
+import type { ExtensionSession, OtpFetchResponse, StoredAuth } from './types';
 import { Storage } from './storage';
 
 // Injected at build time via esbuild define, or fallback for dev
@@ -117,8 +117,27 @@ export const WithusApi = {
     token: string,
     platform?: string,
     loginStartTime?: number,
-  ): Promise<{ otp: string }> {
-    return request('POST', `/organizations/${orgId}/sessions/${sessionId}/otp`, { platform, loginStartTime }, token);
+    approvalId?: string,
+  ): Promise<OtpFetchResponse> {
+    return request('POST', `/organizations/${orgId}/sessions/${sessionId}/otp`, {
+      platform,
+      loginStartTime,
+      ...(approvalId ? { approvalId } : {}),
+    }, token);
+  },
+
+  async checkOtpApproval(
+    orgId: string,
+    sessionId: string,
+    approvalId: string,
+    token: string,
+  ): Promise<OtpFetchResponse> {
+    return request(
+      'GET',
+      `/organizations/${orgId}/sessions/${sessionId}/otp-approval/${encodeURIComponent(approvalId)}`,
+      undefined,
+      token,
+    );
   },
 
   // ─── Presence Heartbeat ───────────────────────────────────────────────────

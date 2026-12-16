@@ -7,6 +7,8 @@ import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { JwtStrategy } from './jwt.strategy';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { EnterpriseSsoService } from './sso/enterprise-sso.service';
+import { SsoController } from './sso/sso.controller';
 
 @Module({
   imports: [
@@ -15,8 +17,8 @@ import { NotificationsModule } from '../notifications/notifications.module';
     JwtModule.register({}),
     NotificationsModule,
   ],
-  controllers: [AuthController],
-  providers: [AuthService, TokenService, JwtStrategy],
-  exports: [AuthService, TokenService],
+  controllers: [AuthController, SsoController],
+  providers: [AuthService, EnterpriseSsoService, TokenService, JwtStrategy],
+  exports: [AuthService, EnterpriseSsoService, TokenService],
 })
 export class AuthModule {}

@@ -20,12 +20,43 @@ describe('AuthController', () => {
       refreshToken: 'new-refresh',
     }),
     logout: jest.fn().mockResolvedValue({ success: true }),
+    getAvailableProviders: jest.fn().mockReturnValue({
+      google: true,
+      microsoft: true,
+      github: true,
+      enterpriseSso: true,
+    }),
+    buildGoogleAuthUrl: jest.fn().mockReturnValue({
+      url: 'https://accounts.google.com/o/oauth2/v2/auth?state=s',
+      csrf: 'aaa',
+    }),
     handleGoogleAuth: jest.fn().mockResolvedValue({
       accessToken: 'access',
       refreshToken: 'refresh',
       redirect: '/vaults',
       isNewUser: true,
     }),
+    buildMicrosoftAuthUrl: jest.fn().mockReturnValue({
+      url: 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=s',
+      csrf: 'ms-csrf',
+    }),
+    handleMicrosoftAuth: jest.fn().mockResolvedValue({
+      accessToken: 'ms-access',
+      refreshToken: 'ms-refresh',
+      redirect: '/dashboard',
+      isNewUser: false,
+    }),
+    buildGithubAuthUrl: jest.fn().mockReturnValue({
+      url: 'https://github.com/login/oauth/authorize?state=s',
+      csrf: 'gh-csrf',
+    }),
+    handleGithubAuth: jest.fn().mockResolvedValue({
+      accessToken: 'gh-access',
+      refreshToken: 'gh-refresh',
+      redirect: '/vaults',
+      isNewUser: true,
+    }),
+    issueMobileExchangeCode: jest.fn().mockResolvedValue('mobile-code-123'),
   };
 
   beforeEach(async () => {
@@ -225,6 +256,153 @@ describe('AuthController', () => {
       );
       expect(res.redirect).toHaveBeenLastCalledWith(
         '/login?error=account_disabled&redirect=%2Fvaults',
+      );
+    });
+  });
+
+  describe('providers & Microsoft / GitHub OAuth', () => {
+    const state = (csrf: string, redirect = '/vaults', client?: string) =>
+      Buffer.from(
+        JSON.stringify({ csrf, redirect, ...(client ? { client } : {}) }),
+      ).toString('base64url');
+    const mockReq = (cookieName: string, csrf?: string) =>
+      ({
+        cookies: csrf ? { [cookieName]: csrf } : {},
+        headers: { 'user-agent': 'jest' },
+      }) as any;
+    const mockRes = () =>
+      ({
+        cookie: jest.fn(),
+        clearCookie: jest.fn(),
+        redirect: jest.fn(),
+      }) as any;
+
+    it('providers() returns configured external provider availability', () => {
+      const result = controller.providers();
+      expect(mockAuthService.getAvailableProviders).toHaveBeenCalled();
+      expect(result).toEqual({
+        google: true,
+        microsoft: true,
+        github: true,
+        enterpriseSso: true,
+      });
+    });
+
+    it('microsoftAuth() sets CSRF cookie and redirects to Microsoft consent screen', () => {
+      const res = mockRes();
+      controller.microsoftAuth('/vaults', '', res);
+      expect(mockAuthService.buildMicrosoftAuthUrl).toHaveBeenCalledWith(
+        '/vaults',
+        '',
+      );
+      expect(res.cookie).toHaveBeenCalledWith(
+        'sdap_ms_oauth_state',
+        'ms-csrf',
+        expect.objectContaining({
+          httpOnly: true,
+          path: '/api/v1/auth/microsoft',
+        }),
+      );
+      expect(res.redirect).toHaveBeenCalledWith(
+        'https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=s',
+      );
+    });
+
+    it('microsoftCallback() rejects mismatched CSRF cookie', async () => {
+      const res = mockRes();
+      await controller.microsoftCallback(
+        'code',
+        state('aaa'),
+        undefined as any,
+        mockReq('sdap_ms_oauth_state', 'bbb'),
+        res,
+        '127.0.0.1',
+      );
+      expect(res.redirect).toHaveBeenCalledWith(
+        '/login?error=microsoft_state_mismatch',
+      );
+      expect(mockAuthService.handleMicrosoftAuth).not.toHaveBeenCalled();
+    });
+
+    it('microsoftCallback() sets cookies and redirects to /auth/callback/sso on web success', async () => {
+      const res = mockRes();
+      await controller.microsoftCallback(
+        'code',
+        state('aaa'),
+        undefined as any,
+        mockReq('sdap_ms_oauth_state', 'aaa'),
+        res,
+        '127.0.0.1',
+      );
+      expect(mockAuthService.handleMicrosoftAuth).toHaveBeenCalledWith(
+        'code',
+        '/vaults',
+        'aaa',
+        '127.0.0.1',
+        'jest',
+      );
+      expect(res.cookie).toHaveBeenCalledWith(
+        'sdap_token',
+        'ms-access',
+        expect.any(Object),
+      );
+      expect(res.redirect).toHaveBeenCalledWith(
+        '/auth/callback/sso?provider=microsoft&redirect=%2Fdashboard',
+      );
+    });
+
+    it('microsoftCallback() exchanges into mobile callback when client=mobile', async () => {
+      const res = mockRes();
+      await controller.microsoftCallback(
+        'code',
+        state('aaa', '/dashboard', 'mobile'),
+        undefined as any,
+        mockReq('sdap_ms_oauth_state', 'aaa'),
+        res,
+        '127.0.0.1',
+      );
+      expect(mockAuthService.issueMobileExchangeCode).toHaveBeenCalled();
+      expect(res.redirect).toHaveBeenCalledWith(
+        '/m/oauth-callback.html?sso_code=mobile-code-123&provider=microsoft',
+      );
+    });
+
+    it('githubAuth() sets CSRF cookie and githubCallback() handles access_denied and success', async () => {
+      const resInit = mockRes();
+      controller.githubAuth('/vaults', '', resInit);
+      expect(resInit.cookie).toHaveBeenCalledWith(
+        'sdap_gh_oauth_state',
+        'gh-csrf',
+        expect.objectContaining({
+          httpOnly: true,
+          path: '/api/v1/auth/github',
+        }),
+      );
+
+      const resDenied = mockRes();
+      await controller.githubCallback(
+        '',
+        '',
+        'access_denied',
+        mockReq('sdap_gh_oauth_state'),
+        resDenied,
+        '127.0.0.1',
+      );
+      expect(resDenied.redirect).toHaveBeenCalledWith(
+        '/login?error=github_cancelled',
+      );
+
+      const resOk = mockRes();
+      await controller.githubCallback(
+        'gh-code',
+        state('bbb'),
+        undefined as any,
+        mockReq('sdap_gh_oauth_state', 'bbb'),
+        resOk,
+        '127.0.0.1',
+      );
+      expect(resOk.redirect).toHaveBeenCalledWith(
+        '/auth/callback/sso?provider=github&redirect=%2Fvaults&new=1',
       );
     });
   });

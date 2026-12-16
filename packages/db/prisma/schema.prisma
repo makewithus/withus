@@ -71,6 +71,7 @@ model User {
   deletedBy String?
 
   providerProfiles Json? // Stores provider-specific identities (e.g. { githubUsername: "octocat", vercelEmail: "user@example.com" })
+  onboardingState  Json? // Tracks per-surface interactive tour completion/skip across Web & Mobile
 
   refreshTokens           RefreshToken[]
   organizationMemberships OrganizationMember[]
@@ -114,14 +115,15 @@ model RefreshToken {
 }
 
 model Organization {
-  id        String    @id @default(uuid())
-  name      String
-  slug      String    @unique
-  settings  Json?
-  isActive  Boolean   @default(true)
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
-  deletedAt DateTime?
+  id                  String    @id @default(uuid())
+  name                String
+  slug                String    @unique
+  settings            Json?
+  otpApprovalRequired Boolean   @default(false)
+  isActive            Boolean   @default(true)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  deletedAt           DateTime?
 
   createdBy String?
   updatedBy String?
@@ -138,6 +140,7 @@ model Organization {
   webhookSubscriptions   WebhookSubscription[]
   userPresences          UserPresence[]
   subscription           Subscription? // Billing: one per org, null = FREE plan
+  ssoConfig              OrganizationSsoConfig?
 }
 
 model OrganizationMember {
@@ -345,6 +348,7 @@ enum ApprovalRequestStatus {
 
 enum ApprovalType {
   DELEGATED_SESSION
+  OTP_EXTRACTION
 }
 
 model ApprovalRequest {
@@ -704,4 +708,48 @@ model Payment {
   @@index([hdfcOrderId]) // Return URL + webhook idempotency lookups
   @@index([status])
   @@index([type])
+}
+
+// ─── Enterprise SSO & OAuth Transient Flow Challenges ────────────────────────
+
+enum SsoProtocol {
+  OIDC
+  SAML
+}
+
+model OrganizationSsoConfig {
+  id                        String      @id @default(uuid())
+  organizationId            String      @unique
+  enabled                   Boolean     @default(false)
+  protocol                  SsoProtocol @default(OIDC)
+  domain                    String      @unique
+  displayName               String      @default("Company SSO")
+  oidcIssuerUrl             String?
+  oidcClientId              String?
+  oidcClientSecretEncrypted String?
+  samlEntryPoint            String?
+  samlIssuer                String?
+  samlCertificatePem        String?
+  jitAutoProvision          Boolean     @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  createdBy String?
+  updatedBy String?
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([domain, enabled])
+}
+
+model SsoFlowChallenge {
+  id         String    @id @default(uuid())
+  kind       String // "OIDC_STATE" | "SAML_REQ" | "SAML_RELAY" | "SAML_ASSERTION" | "MOBILE_EXCHANGE"
+  tokenHash  String    @unique
+  payload    Json
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([kind, expiresAt])
 }

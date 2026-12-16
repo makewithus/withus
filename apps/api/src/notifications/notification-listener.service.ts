@@ -113,14 +113,34 @@ export class NotificationListenerService {
     if (!this.prisma) return;
 
     try {
-      const targetVault = await resolveTargetVaultOwner(
-        this.prisma,
-        event.organizationId,
-        event.requestPayload as any,
-      );
+      const isOtpApproval = event.type === 'OTP_EXTRACTION';
+      const targetVault = !isOtpApproval
+        ? await resolveTargetVaultOwner(
+            this.prisma,
+            event.organizationId,
+            event.requestPayload as any,
+          )
+        : null;
 
       let recipientEmails: string[] = [];
-      if (
+      if (isOtpApproval) {
+        const owners = await this.prisma.organizationMember.findMany({
+          where: {
+            organizationId: event.organizationId,
+            removedAt: null,
+            role: 'OWNER',
+            userId: { not: event.requesterId },
+          },
+          select: { user: { select: { email: true } } },
+        });
+        recipientEmails = [
+          ...new Set(
+            owners
+              .map((m) => m.user?.email)
+              .filter((e): e is string => Boolean(e)),
+          ),
+        ];
+      } else if (
         targetVault?.isMemberOwned &&
         targetVault.createdBy &&
         targetVault.createdBy !== event.requesterId
@@ -178,20 +198,27 @@ export class NotificationListenerService {
         requester?.fullName || requester?.email || 'A team member';
       const orgName = org?.name || 'your WITHUS workspace';
       const approvalsUrl = `${this.appUrl}/approvals`;
+      const subject = isOtpApproval
+        ? `OTP approval needed for ${requesterLabel} (${orgName})`
+        : `Access request from ${requesterLabel} (${orgName})`;
+      const text = isOtpApproval
+        ? `${requesterLabel} is waiting on your approval to extract a login OTP for ${resourceLabel} in ${orgName}.\n\nApprove or decline now: ${approvalsUrl}`
+        : `${requesterLabel} requested delegated access to ${resourceLabel} in ${orgName}.\n\nReview pending requests: ${approvalsUrl}`;
 
       await Promise.all(
         recipientEmails.map((to) =>
           this.mailer.send({
             to,
-            subject: `Access request from ${requesterLabel} (${orgName})`,
+            subject,
             html: this.buildApprovalRequestEmailHtml(
               requesterLabel,
               orgName,
               resourceLabel,
               approvalsUrl,
               event.approvalId,
+              isOtpApproval,
             ),
-            text: `${requesterLabel} requested delegated access to ${resourceLabel} in ${orgName}.\n\nReview pending requests: ${approvalsUrl}`,
+            text,
           }),
         ),
       );
@@ -248,10 +275,17 @@ export class NotificationListenerService {
     resourceLabel: string,
     approvalsUrl: string,
     approvalId: string,
+    isOtpApproval = false,
   ): string {
     const safeRequester = this.escapeHtml(requester);
     const safeOrg = this.escapeHtml(orgName);
     const safeResource = this.escapeHtml(resourceLabel);
+    const heading = isOtpApproval
+      ? 'OTP Extraction Approval Needed'
+      : 'New Delegated Access Request';
+    const messageHtml = isOtpApproval
+      ? `<strong>${safeRequester}</strong> is trying to sign in and needs your approval to read the one-time verification code for <strong>${safeResource}</strong> in <strong>${safeOrg}</strong>.`
+      : `<strong>${safeRequester}</strong> requested temporary access to <strong>${safeResource}</strong> in <strong>${safeOrg}</strong>.`;
     return `
 <!DOCTYPE html>
 <html>
@@ -260,9 +294,9 @@ export class NotificationListenerService {
   <table width="100%" cellpadding="0" cellspacing="0" style="max-width: 480px; margin: 0 auto;">
     <tr>
       <td style="background-color: #ffffff; padding: 36px; border: 1px solid #e2e8f0; border-radius: 12px;">
-        <h2 style="font-size: 18px; font-weight: 700; color: #09090b; margin: 0 0 12px 0;">New Delegated Access Request</h2>
+        <h2 style="font-size: 18px; font-weight: 700; color: #09090b; margin: 0 0 12px 0;">${heading}</h2>
         <p style="font-size: 14px; color: #475569; line-height: 1.6; margin: 0 0 20px 0;">
-          <strong>${safeRequester}</strong> requested temporary access to <strong>${safeResource}</strong> in <strong>${safeOrg}</strong>.
+          ${messageHtml}
         </p>
         <div style="text-align: center; margin-bottom: 24px;">
           <a href="${approvalsUrl}" target="_blank" style="display: inline-block; background-color: #09090b; color: #ffffff; font-size: 14px; font-weight: 600; text-decoration: none; padding: 11px 24px; border-radius: 6px;">
