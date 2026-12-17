@@ -16,6 +16,7 @@
     "rotate-mek": "ts-node scripts/rotate-mek.ts"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@nestjs/cli": "^11.0.0",
     "@nestjs/common": "^11.1.28",
     "@nestjs/config": "^4.0.4",

@@ -60,11 +60,26 @@ export function csrfMiddleware(
     req.path.includes('/billing/return') ||
     req.path.includes('/billing/webhook');
 
+  // Remote MCP protocol & OAuth 2.1 endpoints:
+  // - /mcp: Bearer-only endpoint (cookies are stripped below so browser CSRF cannot ride on sdap_token).
+  // - /mcp/oauth/register & /mcp/oauth/token: standard public RFC 7591 DCR & RFC 6749 PKCE token endpoints.
+  // Note: /mcp/oauth/authorize & /organizations/:orgId/mcp/* STILL require full browser CSRF verification.
+  const isMcpProtocolOrTokenEndpoint =
+    req.path === '/api/v1/mcp' ||
+    req.path === '/mcp' ||
+    req.path.endsWith('/mcp/oauth/register') ||
+    req.path.endsWith('/mcp/oauth/token');
+
+  if (isMcpProtocolOrTokenEndpoint && req.cookies) {
+    delete req.cookies['sdap_token'];
+  }
+
   if (
     safeMethods.includes(req.method) ||
     isExtensionWithBearer ||
     isAuthEndpoint ||
-    isHdfcEndpoint
+    isHdfcEndpoint ||
+    isMcpProtocolOrTokenEndpoint
   ) {
     return next();
   }

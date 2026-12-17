@@ -92,6 +92,33 @@ class StandInController {
   ssoDiscover(@Req() req: any) {
     return { email: req.body?.email ?? null };
   }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('mcp/oauth/authorize')
+  mcpAuthorize(@Req() req: any) {
+    return { user: req.user.id };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('organizations/o/mcp/sandbox/invoke')
+  mcpSandbox(@Req() req: any) {
+    return { user: req.user.id };
+  }
+
+  @Post('mcp/oauth/register')
+  mcpRegister() {
+    return { registered: true };
+  }
+
+  @Post('mcp/oauth/token')
+  mcpToken() {
+    return { token_type: 'Bearer' };
+  }
+
+  @Post('mcp')
+  mcpStreamable(@Req() req: any) {
+    return { hasCookieToken: Boolean(req.cookies?.sdap_token) };
+  }
 }
 
 describe('F-001: real main.ts CORS + CSRF + JWT pipeline', () => {
@@ -352,5 +379,42 @@ describe('F-001: real main.ts CORS + CSRF + JWT pipeline', () => {
       .set('Cookie', [`sdap_token=${tokenFor('owner1')}`])
       .send({ domain: 'acme.com' })
       .expect(403);
+  });
+
+  // ── Remote MCP CSRF protections & cookie-stripping exemptions ────────────
+  it('POST /mcp/oauth/authorize & /organizations/o/mcp/sandbox/invoke still reject missing CSRF token (403)', async () => {
+    await request(http)
+      .post('/api/v1/mcp/oauth/authorize')
+      .set('Origin', ALLOWED)
+      .set('Cookie', [`sdap_token=${tokenFor('owner1')}`, `sdap_csrf=${CSRF}`])
+      .send({ clientId: 'c1' })
+      .expect(403);
+
+    await request(http)
+      .post('/api/v1/organizations/o/mcp/sandbox/invoke')
+      .set('Origin', ALLOWED)
+      .set('Cookie', [`sdap_token=${tokenFor('owner1')}`, `sdap_csrf=${CSRF}`])
+      .send({ tool: 'view_permissions' })
+      .expect(403);
+  });
+
+  it('POST /mcp/oauth/register, /mcp/oauth/token, and /mcp reach handlers without CSRF cookie and /mcp strips sdap_token cookie', async () => {
+    await request(http)
+      .post('/api/v1/mcp/oauth/register')
+      .send({ client_name: 'Claude' })
+      .expect(201, { registered: true });
+
+    await request(http)
+      .post('/api/v1/mcp/oauth/token')
+      .type('form')
+      .send({ grant_type: 'authorization_code' })
+      .expect(201, { token_type: 'Bearer' });
+
+    const mcpRes = await request(http)
+      .post('/api/v1/mcp')
+      .set('Cookie', [`sdap_token=${tokenFor('victim')}`])
+      .send({ jsonrpc: '2.0', id: 1, method: 'initialize' })
+      .expect(201);
+    expect(mcpRes.body).toEqual({ hasCookieToken: false });
   });
 });

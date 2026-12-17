@@ -75,13 +75,15 @@ model User {
 
   refreshTokens           RefreshToken[]
   organizationMemberships OrganizationMember[]
-  grantedSessions         DelegatedSession[]   @relation("SessionGrantor")
-  receivedSessions        DelegatedSession[]   @relation("SessionGrantee")
+  grantedSessions         DelegatedSession[]     @relation("SessionGrantor")
+  receivedSessions        DelegatedSession[]     @relation("SessionGrantee")
   approvalRequests        ApprovalRequest[]
   auditEvents             AuditEvent[]
   passwordResetTokens     PasswordResetToken[]
   presences               UserPresence[]
   platformAuditEvents     PlatformAuditEvent[] // Super Admin action log
+  mcpAuthorizationCodes   McpAuthorizationCode[]
+  mcpAccessTokens         McpAccessToken[]
 }
 
 model RefreshToken {
@@ -141,6 +143,8 @@ model Organization {
   userPresences          UserPresence[]
   subscription           Subscription? // Billing: one per org, null = FREE plan
   ssoConfig              OrganizationSsoConfig?
+  mcpAuthorizationCodes  McpAuthorizationCode[]
+  mcpAccessTokens        McpAccessToken[]
 }
 
 model OrganizationMember {
@@ -752,4 +756,71 @@ model SsoFlowChallenge {
   createdAt  DateTime  @default(now())
 
   @@index([kind, expiresAt])
+}
+
+// ─── Remote MCP OAuth 2.1 + PKCE (ChatGPT / Claude Connectors) ───────────────
+
+model McpOAuthClient {
+  id                      String   @id @default(uuid())
+  clientId                String   @unique
+  clientSecretHash        String?
+  clientName              String
+  redirectUris            String[]
+  grantTypes              String[] @default(["authorization_code", "refresh_token"])
+  tokenEndpointAuthMethod String   @default("none")
+  scope                   String   @default("mcp:tools")
+  createdByUserId         String?
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  authorizationCodes McpAuthorizationCode[]
+  accessTokens       McpAccessToken[]
+}
+
+model McpAuthorizationCode {
+  id                  String    @id @default(uuid())
+  codeHash            String    @unique
+  clientId            String
+  userId              String
+  organizationId      String
+  redirectUri         String
+  codeChallenge       String
+  codeChallengeMethod String    @default("S256")
+  scope               String    @default("mcp:tools")
+  resource            String?
+  expiresAt           DateTime
+  consumedAt          DateTime?
+  createdAt           DateTime  @default(now())
+
+  client       McpOAuthClient @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([clientId])
+  @@index([userId, organizationId])
+  @@index([expiresAt])
+}
+
+model McpAccessToken {
+  id               String    @id @default(uuid())
+  tokenHash        String    @unique
+  refreshTokenHash String?   @unique
+  clientId         String
+  clientName       String
+  userId           String
+  organizationId   String
+  scopes           String[]  @default(["mcp:tools"])
+  resource         String?
+  lastUsedAt       DateTime?
+  expiresAt        DateTime
+  refreshExpiresAt DateTime?
+  revokedAt        DateTime?
+  createdAt        DateTime  @default(now())
+
+  client       McpOAuthClient @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, userId, revokedAt])
+  @@index([expiresAt])
 }
