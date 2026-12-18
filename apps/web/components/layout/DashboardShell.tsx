@@ -195,9 +195,11 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   };
 
   const orgId = organization?.id || '';
+  const role = organization?.role as string | undefined;
+  const canViewAdminPages = hasPermission(role, 'AUDIT_READ'); // OWNER + ADMIN
   const { data: memberships = [], isSuccess: membershipsLoaded } = useMyOrganizations(!!user?.id);
   const { data: pendingApprovals } = usePendingApprovals(orgId);
-  const { data: myRequests } = useMyRequests(orgId);
+  const { data: myRequests } = useMyRequests(orgId, !canViewAdminPages);
 
   const switchWorkspace = React.useCallback(
     (targetOrg: (typeof memberships)[number]) => {
@@ -250,8 +252,6 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     return () => document.removeEventListener('mousedown', handleOutside);
   }, [isOrgMenuOpen]);
 
-  const role = organization?.role as string | undefined;
-  const canViewAdminPages = hasPermission(role, 'AUDIT_READ'); // OWNER + ADMIN
   const reviewRequestsCount =
     pendingApprovals?.filter((r: any) => r.requesterId !== user?.id)?.length || 0;
   const myPendingRequestsCount =
