@@ -31,6 +31,7 @@ import {
   Check,
   BookOpen,
   Compass,
+  Sparkles,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useTheme } from 'next-themes';
@@ -289,6 +290,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       items: [
         { name: 'Browser Extension', href: '/extension', icon: Puzzle, permission: null, tourId: 'nav-extension' },
         { name: 'Integrations', href: '/settings/integrations', icon: Plug2, permission: null, tourId: 'nav-integrations' },
+        { name: 'AI Assistants (MCP)', href: '/settings/mcp', icon: Sparkles, permission: null, tourId: 'nav-mcp' },
         { name: 'Audit Log', href: '/audit', icon: FileText, permission: 'AUDIT_READ', tourId: 'nav-audit' },
         { name: 'User Guide', href: '/guide', icon: BookOpen, permission: null, tourId: 'nav-guide' },
       ],

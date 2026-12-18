@@ -1,4 +1,5 @@
 import { NestFactory } from '@nestjs/core';
+import { RequestMethod } from '@nestjs/common';
 import { AppModule } from './app.module';
 import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
 import helmet from 'helmet';
@@ -13,7 +14,26 @@ async function bootstrap() {
     await NestFactory.create<
       import('@nestjs/platform-express').NestExpressApplication
     >(AppModule);
-  app.setGlobalPrefix('api/v1');
+  app.setGlobalPrefix('api/v1', {
+    exclude: [
+      {
+        path: '.well-known/oauth-protected-resource',
+        method: RequestMethod.GET,
+      },
+      {
+        path: '.well-known/oauth-protected-resource/api/v1/mcp',
+        method: RequestMethod.GET,
+      },
+      {
+        path: '.well-known/oauth-authorization-server',
+        method: RequestMethod.GET,
+      },
+      {
+        path: '.well-known/oauth-authorization-server/api/v1',
+        method: RequestMethod.GET,
+      },
+    ],
+  });
 
   // Trust proxy is required for express-rate-limit when hosted on platforms like Render/Vercel
   app.set('trust proxy', 1);
