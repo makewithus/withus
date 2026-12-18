@@ -9,7 +9,7 @@ import { useUpdateProfile, useChangePassword, useProfile } from '../../hooks/use
 import { useToast } from '../../components/common/Toast';
 import { Loader2, Building2, User, Lock, Eye, EyeOff, GitBranch, Sparkles, ArrowRight } from 'lucide-react';
 import { hasPermission } from '../../lib/auth/permissions';
-import { EnterpriseSsoCard } from '../../components/settings/EnterpriseSsoCard';
+// import { EnterpriseSsoCard } from '../../components/settings/EnterpriseSsoCard';
 import { OtpApprovalToggle } from '../../components/settings/OtpApprovalToggle';
 
 export default function SettingsPage() {
@@ -406,8 +406,9 @@ export default function SettingsPage() {
           </div>
         </div>
 
-        {/* ── Enterprise SSO (Owner Only) ── */}
+        {/* ── Enterprise SSO (Owner Only) — Temporarily disabled (no Okta/Enterprise SSO for now) ──
         {canUpdateOrg && orgId && <EnterpriseSsoCard orgId={orgId} />}
+        */}
 
         {/* ── AI Assistants (Remote MCP) ── */}
         {orgId && (

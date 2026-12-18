@@ -29,44 +29,36 @@ const SCOPE_META: Record<
   { title: string; description: string; icon: React.ReactNode }
 > = {
   'mcp:tools': {
-    title: 'Use WITHUS Workspace Tools',
+    title: 'Use WITHUS tools for your role',
     description:
-      'Run workspace access tools strictly bounded by your WITHUS role (Owner, Admin, or Member).',
+      'Only actions allowed for your role (Owner, Admin, or Member).',
     icon: <Sparkles className="w-4 h-4 text-sky-300" />,
   },
   'permissions:read': {
-    title: 'View Permissions (Metadata Only)',
+    title: 'See who has access',
     description:
-      'Read active delegated sessions, pending approval requests, and vault names — never passwords or secrets.',
+      'Check active sessions, pending requests, and app names — never passwords.',
     icon: <Eye className="w-4 h-4 text-emerald-300" />,
   },
   'member:invite': {
-    title: 'Invite Team Members',
+    title: 'Invite teammates',
     description:
-      'Send workspace email invitations (enforced for Owners and Admins only).',
+      'Send team email invites (Owners and Admins only).',
     icon: <UserPlus className="w-4 h-4 text-sky-300" />,
   },
   'session:grant': {
-    title: 'Grant Temporary Access',
+    title: 'Share temporary access',
     description:
-      'Create time-bound delegated sessions via WITHUS Extension mode and workspace approval policies.',
+      'Grant time-limited access following your workspace approval rules.',
     icon: <KeyRound className="w-4 h-4 text-amber-300" />,
   },
   'session:revoke': {
-    title: 'Revoke Delegated Access',
+    title: 'Remove access',
     description:
-      'Immediately end active delegated sessions you own or administer.',
+      'End active shared sessions you manage right away.',
     icon: <XCircle className="w-4 h-4 text-rose-300" />,
   },
 };
-
-function safeExtractHost(uri: string): string {
-  try {
-    return new URL(uri).host;
-  } catch {
-    return uri;
-  }
-}
 
 function buildDenyRedirect(redirectUri: string, state?: string): string | null {
   try {
@@ -125,10 +117,10 @@ function McpAuthorizeContent() {
 
   const hasValidOAuthParams = Boolean(
     clientId &&
-      redirectUri &&
-      codeChallenge &&
-      codeChallengeMethod === 'S256' &&
-      responseType === 'code',
+    redirectUri &&
+    codeChallenge &&
+    codeChallengeMethod === 'S256' &&
+    responseType === 'code',
   );
 
   // Redirect unauthenticated users cleanly through /login and return to /mcp/authorize
@@ -289,7 +281,7 @@ function McpAuthorizeContent() {
             prefetch={false}
             className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full border border-white/30 hover:border-white/70 hover:bg-white/10 text-white text-xs font-medium transition-all backdrop-blur-md"
           >
-            <span>MCP Settings</span>
+            <span>AI Settings</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </Link>
         )}
@@ -317,10 +309,10 @@ function McpAuthorizeContent() {
               </div>
               <div className="space-y-1.5">
                 <h1 className="text-xl font-bold tracking-tight">
-                  Missing OAuth Request Parameters
+                  Open this from ChatGPT or Claude
                 </h1>
                 <p className="text-xs text-white/80 leading-relaxed">
-                  This page handles OAuth 2.1 authorization initiated from ChatGPT, Claude, or another compatible MCP client. Start from your AI assistant’s connector setup or test locally in MCP Settings.
+                  To connect an AI assistant, paste your WITHUS link inside ChatGPT or Claude. You can copy your link or test tools anytime in AI Settings.
                 </p>
               </div>
               <div className="flex items-center justify-center gap-3 pt-2">
@@ -328,7 +320,7 @@ function McpAuthorizeContent() {
                   href="/settings/mcp"
                   className="px-5 py-2.5 rounded-full bg-white text-zinc-950 hover:bg-zinc-100 text-xs font-semibold transition-all shadow-sm"
                 >
-                  Open MCP Settings
+                  Go to AI Settings
                 </Link>
               </div>
             </div>
@@ -372,16 +364,13 @@ function McpAuthorizeContent() {
               <div className="space-y-3 text-center">
                 <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 border border-white/25 text-[11px] font-semibold tracking-wide uppercase">
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-300" />
-                  <span>OAuth 2.1 + PKCE Request</span>
+                  <span>AI Assistant Connection</span>
                 </div>
                 <h1 className="text-2xl font-bold tracking-tight">
-                  Authorize {context.client.clientName}
+                  Connect {context.client.clientName}?
                 </h1>
                 <p className="text-xs text-white/80 leading-relaxed">
-                  Signed in as <span className="font-semibold text-white">{user?.email}</span>. Callback host:{' '}
-                  <span className="font-mono text-white/95">
-                    {safeExtractHost(context.client.redirectUri)}
-                  </span>
+                  Signed in as <span className="font-semibold text-white">{user?.email}</span>
                 </p>
               </div>
 
@@ -404,11 +393,10 @@ function McpAuthorizeContent() {
                           key={org.id}
                           type="button"
                           onClick={() => setSelectedOrgId(org.id)}
-                          className={`w-full text-left px-4 py-3 rounded-2xl border transition-all flex items-center justify-between gap-3 ${
-                            active
+                          className={`w-full text-left px-4 py-3 rounded-2xl border transition-all flex items-center justify-between gap-3 ${active
                               ? 'bg-white/20 border-white shadow-sm'
                               : 'bg-white/[0.06] border-white/15 hover:bg-white/[0.12]'
-                          }`}
+                            }`}
                         >
                           <div className="min-w-0">
                             <p className="text-xs font-semibold text-white truncate">
@@ -419,11 +407,10 @@ function McpAuthorizeContent() {
                             </p>
                           </div>
                           <div
-                            className={`w-5 h-5 rounded-full flex items-center justify-center flex-shrink-0 border ${
-                              active
+                            className={`w-5 h-5 rounded-full flex items-center justify-center flex-shrink-0 border ${active
                                 ? 'bg-white text-zinc-950 border-white'
                                 : 'border-white/40'
-                            }`}
+                              }`}
                           >
                             {active && <Check className="w-3 h-3" />}
                           </div>
@@ -437,7 +424,7 @@ function McpAuthorizeContent() {
               {/* Permissions Requested */}
               <div className="space-y-2.5">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-white/80">
-                  Capabilities Granted Under Your Role
+                  What it can do in your workspace
                 </p>
                 <div className="rounded-2xl bg-black/20 border border-white/15 divide-y divide-white/10">
                   {(context.scopes.length > 0 ? context.scopes : ['mcp:tools']).map(
@@ -469,7 +456,7 @@ function McpAuthorizeContent() {
               <div className="rounded-2xl bg-emerald-500/15 border border-emerald-300/30 p-3.5 flex items-start gap-2.5">
                 <Lock className="w-4 h-4 text-emerald-200 flex-shrink-0 mt-0.5" />
                 <p className="text-[11px] text-emerald-50/95 leading-relaxed">
-                  <strong>Zero Secret Exposure:</strong> AI assistants never receive raw passwords, API secrets, OTP codes, or vault encryption keys. Access can be revoked anytime from Settings.
+                  <strong>Passwords stay hidden:</strong> AI assistants never see your passwords, OTP codes, or secret keys. You can disconnect anytime in Settings.
                 </p>
               </div>
 
@@ -481,7 +468,7 @@ function McpAuthorizeContent() {
                   disabled={submitting}
                   className="flex-1 px-5 py-3 rounded-full border border-white/30 hover:bg-white/10 text-xs font-semibold transition-all disabled:opacity-50"
                 >
-                  Deny
+                  Cancel
                 </button>
                 <button
                   type="button"
@@ -490,7 +477,7 @@ function McpAuthorizeContent() {
                   className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-full bg-white text-zinc-950 hover:bg-zinc-100 text-xs font-semibold transition-all shadow-lg disabled:opacity-50"
                 >
                   {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>Authorize Workspace</span>
+                  <span>Allow Access</span>
                 </button>
               </div>
             </div>
@@ -499,7 +486,7 @@ function McpAuthorizeContent() {
       </main>
 
       <footer className="relative z-10 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 text-center text-[11px] text-white/65">
-        WITHUS Remote MCP · Scoped OAuth 2.1 · Encrypted Audit Trail
+        WITHUS · Private &amp; Encrypted Activity Log
       </footer>
     </div>
   );

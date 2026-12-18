@@ -13,10 +13,10 @@ import {
   FileText,
   ArrowRight,
   MonitorSmartphone,
-  Building2,
+  // Building2,
   AlertCircle,
 } from 'lucide-react';
-import type { AuthProvidersAvailability, SsoDiscoverResponse } from '@repo/types';
+import type { AuthProvidersAvailability /* , SsoDiscoverResponse */ } from '@repo/types';
 import Link from 'next/link';
 import { apiClient } from '../../lib/api/client';
 import { applySessionWithPreferredOrg } from '../../lib/auth/session';
@@ -71,10 +71,12 @@ function LoginForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [authBannerError, setAuthBannerError] = useState('');
   const [providers, setProviders] = useState<AuthProvidersAvailability | null>(null);
+  /* Temporarily disabled: Company SSO / Okta login state & handlers
   const [ssoOpen, setSsoOpen] = useState(false);
   const [ssoEmail, setSsoEmail] = useState('');
   const [ssoLoading, setSsoLoading] = useState(false);
   const [ssoError, setSsoError] = useState('');
+  */
 
   const redirectParam = searchParams.get('redirect') || '';
   const isDisplaced = searchParams.get('reason') === 'displaced';
@@ -113,6 +115,7 @@ function LoginForm() {
     window.location.href = target;
   };
 
+  /* Temporarily disabled: Company SSO / Okta discovery handlers
   const handleOpenCompanySso = () => {
     setSsoError('');
     if (!ssoEmail && email.includes('@')) {
@@ -155,6 +158,7 @@ function LoginForm() {
       setSsoLoading(false);
     }
   };
+  */
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -546,6 +550,7 @@ function LoginForm() {
                 </button>
               </div>
 
+              {/* Temporarily disabled: Company SSO / Okta login UI
               <button
                 type="button"
                 onClick={handleOpenCompanySso}
@@ -554,9 +559,10 @@ function LoginForm() {
                 <Building2 className="w-4 h-4 text-sky-200" />
                 <span>Sign in with Company SSO</span>
               </button>
+              */}
             </form>
 
-            {/* Enterprise SSO Domain Discovery Panel */}
+            {/* Temporarily disabled: Enterprise SSO Domain Discovery Panel
             {ssoOpen && (
               <form
                 onSubmit={handleSsoDiscover}
@@ -613,6 +619,7 @@ function LoginForm() {
                 </div>
               </form>
             )}
+            */}
 
             {/* Bottom Card Switcher */}
             <div className="text-center text-xs text-white/85 mt-6 pt-1 font-medium">
