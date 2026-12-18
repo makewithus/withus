@@ -1,3 +1,4 @@
+import type { UpdateOnboardingDto, UserOnboardingState } from '@repo/types';
 import { apiClient } from './client';
 
 export interface UserProfile {
@@ -5,6 +6,7 @@ export interface UserProfile {
   email: string;
   fullName: string;
   providerProfiles?: Record<string, string>;
+  onboardingState?: UserOnboardingState | null;
   createdAt: string;
 }
 
@@ -24,6 +26,13 @@ export const usersApi = {
     newPassword: string;
   }): Promise<{ success: boolean }> => {
     const res = await apiClient.post('/users/me/change-password', data);
+    return res.data;
+  },
+
+  updateOnboardingState: async (
+    data: UpdateOnboardingDto,
+  ): Promise<{ onboardingState: UserOnboardingState }> => {
+    const res = await apiClient.patch('/users/me/onboarding', data);
     return res.data;
   },
 };

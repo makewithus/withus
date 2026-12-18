@@ -13,7 +13,7 @@
 
 import { getProviderForHost } from '../providers/registry';
 import { platformRegistry } from '../providers/platform-registry';
-import type { ExtensionMessage, ExtensionResponse, ExtensionSession, AutofillPayload, ProviderAdapter } from '../lib/types';
+import type { ExtensionMessage, ExtensionResponse, ExtensionSession, AutofillPayload, OtpFetchResponse, ProviderAdapter } from '../lib/types';
 
 let provider: ProviderAdapter | null = null;
 
@@ -335,7 +335,7 @@ async function discoverSessions(): Promise<void> {
 
 let toastTimeout: any = null;
 
-function showToast(message: string, isError = false): void {
+function showToast(message: string, isError = false, persist = false): void {
   let toast = document.getElementById('withus-magic-toast');
   if (!toast) {
     toast = document.createElement('div');
@@ -371,10 +371,11 @@ function showToast(message: string, isError = false): void {
     });
   }
 
-  const icon = isError
-    ? '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#F87171;flex-shrink:0"></span>'
-    : '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#34D399;flex-shrink:0"></span>';
-  toast.innerHTML = `${icon} ${message}`;
+  const dot = document.createElement('span');
+  dot.style.cssText = `display:inline-block;width:8px;height:8px;border-radius:50%;background:${isError ? '#F87171' : '#34D399'};flex-shrink:0`;
+  const text = document.createElement('span');
+  text.textContent = message;
+  toast.replaceChildren(dot, text);
   
   if (isError) {
     toast.style.background = '#121214';
@@ -386,10 +387,15 @@ function showToast(message: string, isError = false): void {
     toast.style.color = '#F4F4F5';
   }
 
-  if (toastTimeout) clearTimeout(toastTimeout);
-  toastTimeout = setTimeout(() => {
-    removeToast();
-  }, 4000);
+  if (toastTimeout) {
+    clearTimeout(toastTimeout);
+    toastTimeout = null;
+  }
+  if (!persist) {
+    toastTimeout = setTimeout(() => {
+      removeToast();
+    }, 4000);
+  }
 }
 
 function removeToast(): void {
@@ -898,6 +904,78 @@ function isOtpFieldVisible(el: HTMLInputElement): boolean {
  * OTP Boundary Rule: receives only { otp: string }, fills it, nullifies it.
  * Guard 7: no auto-retry — if fill fails, user must request a new code.
  */
+async function waitForOwnerOtpApproval(
+  sessionId: string,
+  orgId: string,
+  approvalId: string,
+  inputSelector: string,
+): Promise<'APPROVED' | 'CANCELLED'> {
+  let aborted = false;
+  const onUnload = () => {
+    aborted = true;
+  };
+  window.addEventListener('pagehide', onUnload, { once: true });
+
+  showToast('Waiting for workspace owner to approve OTP extraction...', false, true);
+
+  try {
+    // Poll every 3s for up to 5 minutes (100 attempts).
+    for (let i = 0; i < 100; i++) {
+      await new Promise((r) => setTimeout(r, 3000));
+      if (aborted) return 'CANCELLED';
+
+      const currentBoxes = Array.from(
+        document.querySelectorAll<HTMLInputElement>(inputSelector),
+      ).filter((f) => isOtpFieldVisible(f));
+      if (currentBoxes.some((b) => b.value.trim().length > 0)) {
+        removeToast();
+        return 'CANCELLED';
+      }
+
+      const poll = await sendMessage<OtpFetchResponse>({
+        type: 'CHECK_OTP_APPROVAL',
+        payload: { sessionId, orgId, approvalId },
+      });
+
+      if (!poll.success || !poll.data) {
+        if (poll.error) {
+          showToast(poll.error, true);
+          return 'CANCELLED';
+        }
+        continue;
+      }
+
+      if (poll.data.status === 'APPROVED') {
+        showToast('Owner approved — fetching verification code...');
+        return 'APPROVED';
+      }
+      if (poll.data.status === 'REJECTED') {
+        const msg = poll.data.reason
+          ? `OTP request declined: ${poll.data.reason}`
+          : 'OTP request was declined by the workspace owner.';
+        showToast(msg, true);
+        return 'CANCELLED';
+      }
+      if (
+        poll.data.status === 'EXPIRED' ||
+        poll.data.status === 'ALREADY_CONSUMED' ||
+        poll.data.status === 'SESSION_INVALID'
+      ) {
+        showToast(
+          poll.data.error || 'OTP approval request expired. Please request a new code.',
+          true,
+        );
+        return 'CANCELLED';
+      }
+    }
+
+    showToast('Timed out waiting for workspace owner approval.', true);
+    return 'CANCELLED';
+  } finally {
+    window.removeEventListener('pagehide', onUnload);
+  }
+}
+
 async function fetchAndFillOtp(
   sessionId: string,
   orgId: string,
@@ -912,15 +990,44 @@ async function fetchAndFillOtp(
   try {
     showToast('Fetching verification code...');
 
-    const response = await sendMessage<{ otp: string }>({
+    let response = await sendMessage<OtpFetchResponse>({
       type: 'FETCH_OTP',
       // Include the platform so the backend can use a sender-specific Gmail search
       // Include the loginStartTime so the backend only picks up NEW emails
       payload: { sessionId, orgId, platform, loginStartTime },
     });
 
+    if (
+      response.success &&
+      !response.data?.otp &&
+      response.data?.status === 'PENDING_APPROVAL' &&
+      response.data.approvalId
+    ) {
+      const approvalId = response.data.approvalId;
+      const decision = await waitForOwnerOtpApproval(
+        sessionId,
+        orgId,
+        approvalId,
+        inputSelector,
+      );
+      if (decision !== 'APPROVED') {
+        return;
+      }
+
+      response = await sendMessage<OtpFetchResponse>({
+        type: 'FETCH_OTP',
+        payload: { sessionId, orgId, platform, loginStartTime, approvalId },
+      });
+    }
+
     if (!response.success || !response.data?.otp) {
-      const msg = response.error || 'No OTP found.';
+      const msg =
+        response.error ||
+        (response.data?.status === 'REJECTED'
+          ? 'OTP request was declined by the workspace owner.'
+          : response.data?.status === 'EXPIRED'
+            ? 'OTP approval expired. Please request a new code.'
+            : 'No OTP found.');
       // Specific, actionable message for the Gmail-not-connected case
       if (msg.toLowerCase().includes('not connected') || msg.toLowerCase().includes('gmail')) {
         showToast(

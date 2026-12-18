@@ -4,9 +4,21 @@ import { CreateSessionSchema, CreateSessionDto } from "./sessions";
 import { ApprovalRequestStatus, ApprovalType } from "@repo/db";
 export { ApprovalRequestStatus, ApprovalType };
 
+export const OtpApprovalPayloadSchema = z.object({
+  sessionId: z.string().uuid(),
+  platform: z.string().min(1),
+  resourceId: z.string().optional(),
+  scope: z.enum(["SECRET", "VAULT", "INTEGRATION"]).optional(),
+  integrationProvider: z.string().optional(),
+  loginStartTime: z.number().optional(),
+  consumedAt: z.string().optional(),
+});
+
+export type OtpApprovalPayloadDto = z.infer<typeof OtpApprovalPayloadSchema>;
+
 export const CreateApprovalRequestSchema = z.object({
   type: z.nativeEnum(ApprovalType),
-  requestPayload: CreateSessionSchema,
+  requestPayload: z.union([CreateSessionSchema, OtpApprovalPayloadSchema]),
 });
 
 export type CreateApprovalRequestDto = z.infer<
@@ -34,7 +46,7 @@ export interface ApprovalRequestDto {
     fullName: string | null;
   };
   type: ApprovalType;
-  requestPayload: CreateSessionDto;
+  requestPayload: CreateSessionDto & Partial<OtpApprovalPayloadDto>;
   resourceName?: string | null;
   platformId?: string | null;
   status: ApprovalRequestStatus;

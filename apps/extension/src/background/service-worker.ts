@@ -122,6 +122,25 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 const _sessionCache = new Map<string, { ts: number; data: any }>();
 const _inFlight    = new Map<string, Promise<ExtensionResponse>>();
 
+async function withAutoRefresh<T>(fn: (token: string) => Promise<T>): Promise<T> {
+  const auth = await Storage.getAuth();
+  if (!auth) throw new Error('NOT_AUTHENTICATED');
+  try {
+    return await fn(auth.accessToken);
+  } catch (err: any) {
+    const msg = String(err?.message || '').toLowerCase();
+    const isAuthErr = msg.includes('401') || msg.includes('unauthorized') || msg.includes('expired');
+    if (!isAuthErr || !auth.refreshToken) throw err;
+    const fresh = await WithusApi.refresh(auth.refreshToken).catch(() => null);
+    if (!fresh) {
+      await Storage.clearAuth();
+      throw new Error('Session expired. Please sign in to the extension again.');
+    }
+    await Storage.setAuth(fresh);
+    return await fn(fresh.accessToken);
+  }
+}
+
 async function handleMessage(
   msg: ExtensionMessage,
   sender?: chrome.runtime.MessageSender,
@@ -302,13 +321,56 @@ async function handleMessage(
     // The service worker holds the auth token — the content script never sees it.
     // Returns only { otp: string }. OTP Boundary Rule enforced here.
     case 'FETCH_OTP': {
-      const { sessionId, orgId, platform, loginStartTime } = msg.payload as { sessionId: string; orgId: string; platform?: string; loginStartTime?: number };
-      const auth = await Storage.getAuth();
-      if (!auth) return { success: false, error: 'NOT_AUTHENTICATED' };
+      const { sessionId, orgId, platform, loginStartTime, approvalId } = msg.payload as {
+        sessionId: string;
+        orgId: string;
+        platform?: string;
+        loginStartTime?: number;
+        approvalId?: string;
+      };
+      const result = await withAutoRefresh((token) =>
+        WithusApi.fetchOtp(
+          orgId,
+          sessionId,
+          token,
+          platform,
+          loginStartTime,
+          approvalId,
+        ),
+      );
+      if (result.error) {
+        return { success: false, error: result.error };
+      }
+      // Pass only the code string / approval status — nothing from the email body crosses this boundary.
+      return {
+        success: true,
+        data: {
+          otp: result.otp ?? null,
+          status: result.status,
+          approvalId: result.approvalId,
+          reason: result.reason,
+        },
+      };
+    }
 
-      const result = await WithusApi.fetchOtp(orgId, sessionId, auth.accessToken, platform, loginStartTime);
-      // Pass only the code string — nothing from the email body crosses this boundary.
-      return { success: true, data: { otp: result.otp } };
+    case 'CHECK_OTP_APPROVAL': {
+      const { sessionId, orgId, approvalId } = msg.payload as {
+        sessionId: string;
+        orgId: string;
+        approvalId: string;
+      };
+      const result = await withAutoRefresh((token) =>
+        WithusApi.checkOtpApproval(orgId, sessionId, approvalId, token),
+      );
+      return {
+        success: true,
+        data: {
+          status: result.status,
+          approvalId: result.approvalId ?? approvalId,
+          reason: result.reason,
+          error: result.error,
+        },
+      };
     }
 
     // ─── PLATFORM_ACTIVE ──────────────────────────────────────────────────────

@@ -12,6 +12,7 @@ import { UsersService } from './users.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import type { RequestWithUser } from '../common/interfaces/request-with-user.interface';
 import { z } from 'zod';
+import { UpdateOnboardingSchema, type UpdateOnboardingDto } from '@repo/types';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
 import {
   ApiTags,
@@ -106,5 +107,17 @@ export class UsersController {
       dto.currentPassword,
       dto.newPassword,
     );
+  }
+
+  @Patch('me/onboarding')
+  @ApiOperation({
+    summary: 'Update per-surface interactive onboarding tour state',
+  })
+  async updateOnboardingState(
+    @Request() req: RequestWithUser,
+    @Body(new ZodValidationPipe(UpdateOnboardingSchema))
+    dto: UpdateOnboardingDto,
+  ) {
+    return this.usersService.updateOnboardingState(req.user.id, dto);
   }
 }

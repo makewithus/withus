@@ -1,9 +1,12 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import type { UpsertOrganizationSsoDto } from '@repo/types';
 import { organizationsApi } from '../lib/api/organizations';
+import { AuthSession } from '../lib/auth/session';
 
 export const orgKeys = {
   detail: (orgId: string) => ['organization', orgId] as const,
   members: (orgId: string) => ['organization', orgId, 'members'] as const,
+  sso: (orgId: string) => ['organization', orgId, 'sso'] as const,
 };
 
 export function useMyOrganizations(enabled = true) {
@@ -33,9 +36,21 @@ export function useOrgMembers(orgId: string) {
 export function useUpdateOrganization(orgId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (data: { name?: string; settings?: any }) => organizationsApi.updateOrganization(orgId, data),
-    onSuccess: () => {
+    mutationFn: (data: { name?: string; settings?: any; otpApprovalRequired?: boolean }) =>
+      organizationsApi.updateOrganization(orgId, data),
+    onSuccess: (updatedOrg) => {
       queryClient.invalidateQueries({ queryKey: orgKeys.detail(orgId) });
+      queryClient.invalidateQueries({ queryKey: ['organizations', 'memberships'] });
+      const currentUser = AuthSession.getCurrentUser();
+      const currentOrg = AuthSession.getCurrentOrganization();
+      if (currentUser && currentOrg && currentOrg.id === orgId && updatedOrg) {
+        AuthSession.setSession(currentUser, {
+          ...currentOrg,
+          name: updatedOrg.name ?? currentOrg.name,
+          otpApprovalRequired: updatedOrg.otpApprovalRequired ?? currentOrg.otpApprovalRequired,
+          settings: updatedOrg.settings ?? currentOrg.settings,
+        });
+      }
     },
   });
 }
@@ -111,6 +126,35 @@ export function useOffboardMember(orgId: string) {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: orgKeys.members(orgId) });
       queryClient.invalidateQueries({ queryKey: ['sessions'] });
+    },
+  });
+}
+
+export function useOrgSsoConfig(orgId: string, enabled = true) {
+  return useQuery({
+    queryKey: orgKeys.sso(orgId),
+    queryFn: () => organizationsApi.getSsoConfig(orgId),
+    enabled: Boolean(orgId) && enabled,
+  });
+}
+
+export function useUpsertOrgSsoConfig(orgId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (dto: UpsertOrganizationSsoDto) =>
+      organizationsApi.upsertSsoConfig(orgId, dto),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: orgKeys.sso(orgId) });
+    },
+  });
+}
+
+export function useDeleteOrgSsoConfig(orgId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => organizationsApi.deleteSsoConfig(orgId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: orgKeys.sso(orgId) });
     },
   });
 }

@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from "zod";
 
 export const RegisterSchema = z.object({
   fullName: z.string().min(2),
@@ -43,7 +43,23 @@ export type ForgotPasswordDto = z.infer<typeof ForgotPasswordSchema>;
 
 export const ResetPasswordSchema = z.object({
   token: z.string().min(1),
-  password: z.string().min(8, 'Password must be at least 8 characters'),
+  password: z.string().min(8, "Password must be at least 8 characters"),
 });
 
 export type ResetPasswordDto = z.infer<typeof ResetPasswordSchema>;
+
+export const UpdateOnboardingSchema = z.object({
+  surface: z.enum(["web", "mobile"]),
+  status: z.enum(["completed", "skipped", "reset"]),
+  version: z.number().int().min(1).default(1),
+});
+
+export type UpdateOnboardingDto = z.infer<typeof UpdateOnboardingSchema>;
+
+export interface UserOnboardingState {
+  version?: number;
+  webCompletedAt?: string | null;
+  webSkippedAt?: string | null;
+  mobileCompletedAt?: string | null;
+  mobileSkippedAt?: string | null;
+}

@@ -9,6 +9,7 @@ import {
   BookOpen,
   CheckCircle2,
   Clock,
+  Compass,
   Download,
   ExternalLink,
   FileText,
@@ -27,6 +28,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import clsx from 'clsx';
+import { triggerOnboardingTour } from '../../lib/onboarding/tour-stops';
 
 type GuideSection = 'overview' | 'owner' | 'collaborator' | 'reference';
 
@@ -208,6 +210,16 @@ export function UserGuideContent() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
+          {user && (
+            <button
+              type="button"
+              onClick={triggerOnboardingTour}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#D2D2D7] dark:border-[#38383A] bg-white dark:bg-[#1C1C1E] hover:bg-[#F5F5F7] dark:hover:bg-[#2C2C2E] text-xs font-medium text-[#1D1D1F] dark:text-[#F5F5F7] transition-colors shadow-sm"
+            >
+              <Compass className="w-3.5 h-3.5 text-[#0071E3]" />
+              <span>Quick Tour</span>
+            </button>
+          )}
           <a
             href={GUIDE_PDF_PATH}
             target="_blank"

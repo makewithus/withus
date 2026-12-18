@@ -15,14 +15,14 @@ export function DashboardSummary() {
   const { user, organization } = useAuth();
   const orgId = organization?.id || '';
 
+  const canReview = hasPermission(organization?.role as string | undefined, 'AUDIT_READ');
   const { data: vaults } = useVaults(orgId);
   const { data: pendingApprovals } = usePendingApprovals(orgId);
-  const { data: myRequests } = useMyRequests(orgId);
+  const { data: myRequests } = useMyRequests(orgId, !canReview);
   const { data: incomingSessions } = useIncomingSessions(orgId);
   const { data: outgoingSessions } = useOutgoingSessions(orgId);
 
   // Same rule as the sidebar badge: admins see others' requests to review; members also see incoming requests for their own vaults.
-  const canReview = hasPermission(organization?.role as string | undefined, 'AUDIT_READ');
   const reviewCount = pendingApprovals?.filter((r: any) => r.requesterId !== user?.id).length ?? 0;
   const myPendingCount = myRequests?.filter((r: any) => r.status === 'PENDING').length ?? 0;
   const pendingCount = canReview ? reviewCount : myPendingCount + reviewCount;
