@@ -15,6 +15,7 @@ import { AuthorizationService } from '../authorization/authorization.service';
 import { PermissionEvaluator } from '../authorization/evaluators/permission.evaluator';
 import { OrganizationsService } from '../organizations/organizations.service';
 import { SessionsService } from '../sessions/sessions.service';
+import { SessionValidationService } from '../sessions/session-validation.service';
 import { ApprovalsService } from '../approvals/approvals.service';
 import { ApprovalPolicyService } from '../approvals/approval-policy.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -825,5 +826,435 @@ describe('WITHUS Remote MCP Integration (OAuth 2.1 + RBAC + Tools)', () => {
     await expect(toolsService.revokeAccess(fullCtx, {})).rejects.toThrow(
       BadRequestException,
     );
+  });
+
+  it('supports secret selection, maxReveals limits, REVEAL permission, and restricted module capabilities', async () => {
+    const ownerCtx = {
+      tokenId: 't-cap',
+      userId: ownerId,
+      userEmail: 'owner@acme.com',
+      userFullName: 'Aarav Owner',
+      organizationId: orgId,
+      organizationName: 'Acme Corp',
+      role: 'OWNER',
+      clientId: 'c1',
+      clientName: 'ChatGPT',
+      scopes: ['mcp:tools'],
+    };
+
+    const gstPrimarySecretId = 'aaaa1111-1111-4111-8111-111111111111';
+    const gstSecondarySecretId = 'aaaa2222-2222-4222-8222-222222222222';
+    mockPrisma.secret = {
+      findMany: jest.fn(async ({ where }: any) => {
+        const ids: string[] = where?.vaultId?.in ?? [];
+        const rows = [
+          {
+            id: gstPrimarySecretId,
+            vaultId: gstVaultId,
+            name: 'GST Portal Login',
+            description: 'Main GSTIN credential',
+            type: 'PASSWORD',
+          },
+          {
+            id: gstSecondarySecretId,
+            vaultId: gstVaultId,
+            name: 'GST Return Filing OTP Key',
+            description: 'EVC key',
+            type: 'API_KEY',
+          },
+        ];
+        return rows.filter((r) => ids.includes(r.vaultId));
+      }),
+    };
+
+    try {
+      // 1. view_permissions exposes vault secret metadata & availableModules (zero passwords/crypto fields)
+      const view = await toolsService.viewPermissions(ownerCtx, {
+        platform: 'GST',
+      });
+      expect(view.vaults).toHaveLength(1);
+      expect((view.vaults[0] as any).secrets).toHaveLength(2);
+      expect((view.vaults[0] as any).availableModules.length).toBeGreaterThan(
+        0,
+      );
+      expect((view as any).members.length).toBeGreaterThanOrEqual(3);
+
+      // 2. Ambiguous multi-secret vault asks for secret clarification
+      const clarifySecret = await toolsService.grantAccess(ownerCtx, {
+        grantee: 'Rahul',
+        vault: 'GST',
+      });
+      expect(clarifySecret.status).toBe('NEEDS_CLARIFICATION');
+      expect((clarifySecret as any).reason).toBe('MULTIPLE_SECRETS_IN_VAULT');
+      expect((clarifySecret as any).availableSecrets).toHaveLength(2);
+
+      // 3. RESTRICTED without modules asks to pick valid platform modules
+      const clarifyCaps = await toolsService.grantAccess(ownerCtx, {
+        grantee: 'Rahul',
+        vault: 'GST',
+        secret: 'GST Portal Login',
+        accessMode: 'RESTRICTED',
+      });
+      expect(clarifyCaps.status).toBe('NEEDS_CLARIFICATION');
+      expect((clarifyCaps as any).reason).toBe(
+        'CAPABILITIES_REQUIRED_FOR_RESTRICTED_MODE',
+      );
+
+      // 4. Full option grant: specific secret + maxReveals + REVEAL + restricted module labels/keys
+      const granted = await toolsService.grantAccess(ownerCtx, {
+        grantee: 'Rahul',
+        vault: 'GST',
+        secret: 'GST Portal Login',
+        durationHours: 4,
+        maxReveals: 5,
+        permission: 'REVEAL',
+        accessMode: 'RESTRICTED',
+        capabilities: ['Returns', 'gst.ledgers'],
+        reason: 'Monthly GSTR-3B filing',
+      });
+      expect(granted.status).toBe('ACTIVE');
+      expect((granted as any).scope).toBe('SECRET');
+      expect((granted as any).secret.id).toBe(gstPrimarySecretId);
+      expect((granted as any).maxReveals).toBe(5);
+      expect((granted as any).accessMode).toBe('RESTRICTED');
+      expect((granted as any).capabilities).toEqual([
+        'gst.returns',
+        'gst.ledgers',
+      ]);
+      expect(mockSessionsService.createSession).toHaveBeenLastCalledWith(
+        orgId,
+        ownerId,
+        expect.objectContaining({
+          scope: 'SECRET',
+          resourceId: gstPrimarySecretId,
+          permission: 'REVEAL',
+          maxReveals: 5,
+          capabilities: ['gst.returns', 'gst.ledgers'],
+          integrationProvider: 'GST',
+          justification: 'Monthly GSTR-3B filing',
+        }),
+      );
+    } finally {
+      delete mockPrisma.secret;
+    }
+  });
+
+  it('creates real ACTIVE & approval-resolved SECRET sessions via real SessionsService & enforces EXTENSION/maxReveals limits', async () => {
+    const emptyVaultId = '88888888-8888-4888-8888-888888888888';
+    const vercelVaultId = '99999999-9999-4999-8999-999999999999';
+    const vercelSecretId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+
+    const storeVaults = [
+      {
+        id: emptyVaultId,
+        organizationId: orgId,
+        name: 'Empty Vault',
+        description: null,
+        platformId: 'STRIPE',
+        createdBy: ownerId,
+        deletedAt: null,
+      },
+      {
+        id: vercelVaultId,
+        organizationId: orgId,
+        name: 'Vercel',
+        description: 'Production Vercel team',
+        platformId: 'VERCEL',
+        createdBy: ownerId,
+        deletedAt: null,
+      },
+    ];
+    const storeSecrets = [
+      {
+        id: vercelSecretId,
+        vaultId: vercelVaultId,
+        name: 'Vercel',
+        description: 'Main Vercel account',
+        type: 'PASSWORD',
+        status: 'ACTIVE',
+        deletedAt: null,
+        vault: storeVaults[1],
+      },
+    ];
+    const storeSessions: any[] = [];
+    const storeApprovals: any[] = [];
+
+    const realPrisma: any = {
+      organizationMember: {
+        findMany: jest.fn(async ({ where }: any) =>
+          mockPrisma.organizationMember.findMany({ where }),
+        ),
+        findUnique: jest.fn(async ({ where }: any) => {
+          const uid = where?.organizationId_userId?.userId;
+          const m = (
+            await mockPrisma.organizationMember.findMany({
+              where: { organizationId: orgId },
+            })
+          ).find((row: any) => row.userId === uid);
+          return m ? { ...m, removedAt: null } : null;
+        }),
+      },
+      vault: {
+        findMany: jest.fn(async ({ where }: any) => {
+          const ids: string[] | undefined = where?.id?.in;
+          return ids
+            ? storeVaults.filter((v) => ids.includes(v.id))
+            : storeVaults;
+        }),
+        findUnique: jest.fn(
+          async ({ where }: any) =>
+            storeVaults.find((v) => v.id === where.id) ?? null,
+        ),
+      },
+      secret: {
+        findMany: jest.fn(async ({ where }: any) => {
+          const ids: string[] | undefined = where?.vaultId?.in;
+          return ids
+            ? storeSecrets.filter((s) => ids.includes(s.vaultId))
+            : storeSecrets;
+        }),
+        findUnique: jest.fn(
+          async ({ where }: any) =>
+            storeSecrets.find((s) => s.id === where.id) ?? null,
+        ),
+      },
+      delegatedSession: {
+        create: jest.fn(async ({ data }: any) => {
+          const created = {
+            id: `11111111-1111-4111-8111-00000000000${storeSessions.length + 1}`,
+            revealCount: 0,
+            createdAt: new Date(),
+            ...data,
+          };
+          storeSessions.push(created);
+          return created;
+        }),
+        findUnique: jest.fn(async ({ where }: any) => {
+          const found = storeSessions.find((s) => s.id === where.id);
+          return found ? { ...found } : null;
+        }),
+        findUniqueOrThrow: jest.fn(async ({ where }: any) => {
+          const found = storeSessions.find((s) => s.id === where.id);
+          if (!found) throw new Error('Session not found');
+          return { ...found };
+        }),
+        updateMany: jest.fn(async ({ where, data }: any) => {
+          const found = storeSessions.find(
+            (s) =>
+              s.id === where.id &&
+              (where.revealCount === undefined ||
+                s.revealCount === where.revealCount),
+          );
+          if (!found) return { count: 0 };
+          if (data?.revealCount?.increment) {
+            found.revealCount += data.revealCount.increment;
+          }
+          return { count: 1 };
+        }),
+        update: jest.fn(async ({ where, data }: any) => {
+          const found = storeSessions.find((s) => s.id === where.id);
+          if (found) Object.assign(found, data);
+          return found;
+        }),
+      },
+      approvalRequest: {
+        create: jest.fn(async ({ data }: any) => {
+          const created = {
+            id: `22222222-2222-4222-8222-00000000000${storeApprovals.length + 1}`,
+            // Simulate Postgres JSON round-trip (expiresAt becomes an ISO string)
+            requestPayload: JSON.parse(JSON.stringify(data.requestPayload)),
+            organizationId: data.organizationId,
+            requesterId: data.requesterId,
+            type: data.type,
+            status: data.status,
+            createdAt: new Date(),
+          };
+          storeApprovals.push(created);
+          return created;
+        }),
+        findUnique: jest.fn(
+          async ({ where }: any) =>
+            storeApprovals.find((a) => a.id === where.id) ?? null,
+        ),
+        update: jest.fn(async ({ where, data }: any) => {
+          const found = storeApprovals.find((a) => a.id === where.id);
+          if (found) Object.assign(found, data);
+          return found;
+        }),
+      },
+    };
+    realPrisma.$transaction = jest.fn((fn: any) => fn(realPrisma));
+
+    const eventEmitter = { emit: jest.fn() } as any;
+    const mockSecretsLifecycle = {
+      revealSecret: jest.fn().mockResolvedValue('vercel-user\nvercel-pass'),
+    } as any;
+    const realSessions = new SessionsService(
+      realPrisma,
+      eventEmitter,
+      new SessionValidationService(),
+      mockSecretsLifecycle,
+      undefined,
+      undefined as any,
+    );
+    const realApprovals = new ApprovalsService(
+      realPrisma,
+      eventEmitter,
+      realSessions,
+    );
+    const realPolicy = new ApprovalPolicyService(realPrisma);
+    const realAuth = {
+      checkPermissions: jest.fn().mockResolvedValue(undefined),
+    } as any;
+    const realOrgs = {} as any;
+    const realMcpTools = new McpToolsService(
+      realPrisma,
+      realAuth,
+      realOrgs,
+      realSessions,
+      realApprovals,
+      realPolicy,
+      eventEmitter,
+    );
+
+    const ownerCtx = {
+      tokenId: 'tok-real-owner',
+      userId: ownerId,
+      userEmail: 'owner@acme.com',
+      userFullName: 'Owen Owner',
+      organizationId: orgId,
+      organizationName: 'Acme Corp',
+      role: 'OWNER',
+      clientId: 'cli-real',
+      clientName: 'Claude',
+      scopes: ['mcp:tools'],
+    };
+    const memberCtx = {
+      ...ownerCtx,
+      userId: memberId,
+      userEmail: 'member@acme.com',
+      userFullName: 'Maya Member',
+      role: 'MEMBER',
+    };
+
+    // 1. Empty vault cannot create an unusable VAULT-scoped session
+    const emptyRes = await realMcpTools.grantAccess(ownerCtx, {
+      grantee: 'Rahul',
+      vault: 'Empty Vault',
+    });
+    expect(emptyRes.status).toBe('NEEDS_CLARIFICATION');
+    expect((emptyRes as any).reason).toBe('NO_SECRETS_IN_VAULT');
+    expect(storeSessions).toHaveLength(0);
+
+    // 2. Owner grant creates real SECRET session & honors EXTENSION / maxReveals=2 / capabilities
+    const ownerGrant = await realMcpTools.grantAccess(ownerCtx, {
+      grantee: 'Rahul',
+      platform: 'VERCEL',
+      permission: 'EXTENSION',
+      maxReveals: 2,
+      accessMode: 'RESTRICTED',
+      capabilities: ['Storage', 'Domains'],
+      durationHours: 2,
+      reason: 'Deploy release',
+    });
+    expect(ownerGrant.status).toBe('ACTIVE');
+    expect((ownerGrant as any).scope).toBe('SECRET');
+    expect(storeSessions).toHaveLength(1);
+    const liveSession = storeSessions[0];
+    expect(liveSession.scope).toBe('SECRET');
+    expect(liveSession.resourceId).toBe(vercelSecretId);
+    expect(liveSession.permission).toBe('EXTENSION');
+    expect(liveSession.maxReveals).toBe(2);
+    expect(liveSession.capabilities).toEqual([
+      'vercel.storage',
+      'vercel.domains',
+    ]);
+
+    // Portal reveal is blocked on EXTENSION session; extension /launch works up to maxReveals=2
+    await expect(
+      realSessions.revealSecretViaSession(
+        orgId,
+        liveSession.id,
+        rahulId,
+        'Portal attempt',
+      ),
+    ).rejects.toThrow(ForbiddenException);
+
+    await expect(
+      realSessions.launchSessionForExtension(
+        orgId,
+        liveSession.id,
+        rahulId,
+        'Autofill #1',
+      ),
+    ).resolves.toBe('vercel-user\nvercel-pass');
+    await expect(
+      realSessions.launchSessionForExtension(
+        orgId,
+        liveSession.id,
+        rahulId,
+        'Autofill #2',
+      ),
+    ).resolves.toBe('vercel-user\nvercel-pass');
+    expect(liveSession.status).toBe('EXPIRED');
+
+    await expect(
+      realSessions.launchSessionForExtension(
+        orgId,
+        liveSession.id,
+        rahulId,
+        'Autofill #3',
+      ),
+    ).rejects.toThrow(UnauthorizedException);
+
+    // 3. Member grant -> JSON-serialized ApprovalRequest -> Owner approve -> real SECRET session created
+    const memberGrant = await realMcpTools.grantAccess(memberCtx, {
+      grantee: 'Rahul',
+      platform: 'VERCEL',
+      permission: 'REVEAL',
+      maxReveals: 3,
+      durationHours: 2,
+    });
+    expect(memberGrant.status).toBe('PENDING_APPROVAL');
+    const approvalId = (memberGrant as any).approvalId;
+    expect(typeof storeApprovals[0].requestPayload.expiresAt).toBe('string');
+
+    await realApprovals.resolveApprovalRequest(
+      orgId,
+      approvalId,
+      ownerId,
+      'APPROVED',
+      'Approved in test',
+    );
+    expect(storeSessions).toHaveLength(2);
+    expect(storeSessions[1].scope).toBe('SECRET');
+    expect(storeSessions[1].resourceId).toBe(vercelSecretId);
+    expect(storeSessions[1].permission).toBe('REVEAL');
+    expect(storeSessions[1].maxReveals).toBe(3);
+
+    // 4. Stale approval whose ISO expiresAt already elapsed is rejected rather than bypassing <= check
+    storeApprovals.push({
+      id: '33333333-3333-4333-8333-000000000001',
+      organizationId: orgId,
+      requesterId: memberId,
+      type: 'DELEGATED_SESSION',
+      status: 'PENDING',
+      requestPayload: {
+        granteeId: rahulId,
+        scope: 'SECRET',
+        resourceId: vercelSecretId,
+        permission: 'EXTENSION',
+        expiresAt: '2020-01-01T00:00:00.000Z',
+        maxReveals: 5,
+      },
+    });
+    await expect(
+      realApprovals.resolveApprovalRequest(
+        orgId,
+        '33333333-3333-4333-8333-000000000001',
+        ownerId,
+        'APPROVED',
+      ),
+    ).rejects.toThrow(BadRequestException);
   });
 });

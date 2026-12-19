@@ -74,6 +74,18 @@ const GrantAccessArgsSchema = z.object({
     .describe(
       'Platform identifier such as GITHUB, VERCEL, GODADDY, GST, MCA, UDYAM, INCOMETAX, RAZORPAY, STRIPE, SHOPIFY, LINKEDIN, GMAIL',
     ),
+  secret: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      'Specific secret name inside the chosen vault (recommended when the vault contains multiple credentials)',
+    ),
+  secretId: z
+    .string()
+    .uuid()
+    .optional()
+    .describe('Exact secret UUID inside the vault if known'),
   durationHours: z
     .number()
     .min(0.1)
@@ -87,12 +99,36 @@ const GrantAccessArgsSchema = z.object({
     .max(43200)
     .optional()
     .describe('Duration in minutes (overrides durationHours if supplied)'),
+  maxReveals: z
+    .number()
+    .int()
+    .min(1)
+    .max(1000)
+    .nullable()
+    .optional()
+    .describe(
+      'Optional maximum number of reveals/uses allowed (e.g. 5 or 20; omit or pass null for unlimited)',
+    ),
   permission: z
     .enum(['EXTENSION', 'REVEAL'])
     .optional()
     .default('EXTENSION')
     .describe(
       'EXTENSION keeps passwords hidden via browser extension autofill (recommended default). REVEAL allows portal password reveal.',
+    ),
+  accessMode: z
+    .enum(['FULL', 'RESTRICTED'])
+    .optional()
+    .default('FULL')
+    .describe(
+      'FULL allows all platform modules; RESTRICTED limits access strictly to the modules listed in capabilities.',
+    ),
+  capabilities: z
+    .array(z.string().min(1))
+    .max(30)
+    .optional()
+    .describe(
+      'Allowed module keys or labels when accessMode is RESTRICTED (e.g. ["gst.returns", "gst.ledgers"] or ["Returns", "Ledgers"]). Call view_permissions to see availableModules for each vault.',
     ),
   reason: z.string().max(400).optional(),
 });
@@ -139,7 +175,200 @@ const ViewPermissionsArgsSchema = z.object({
     .describe('Filter by teammate name or email'),
   includePendingApprovals: z.boolean().optional().default(true),
   includeVaults: z.boolean().optional().default(true),
+  includeMembers: z.boolean().optional().default(true),
 });
+
+export interface PlatformModuleOption {
+  key: string;
+  label: string;
+}
+
+const PLATFORM_MODULE_CATALOG: Record<string, PlatformModuleOption[]> = {
+  MCA: [
+    { key: 'mca.master_data', label: 'Master Data' },
+    { key: 'mca.llp_efiling', label: 'LLP e-Filing' },
+    { key: 'mca.fo_services', label: 'FO Services' },
+    { key: 'mca.dsc_services', label: 'DSC Services' },
+    { key: 'mca.company_efiling', label: 'Company e-Filing' },
+    { key: 'mca.complaints', label: 'Complaints' },
+    {
+      key: 'mca.document_related_services',
+      label: 'Document Related Services',
+    },
+    { key: 'mca.payment_services', label: 'Payment Services' },
+    { key: 'mca.id_databank', label: 'ID Databank' },
+  ],
+  GITHUB: [
+    { key: 'github.repo_actions', label: 'Actions' },
+    { key: 'github.repo_projects', label: 'Projects' },
+    { key: 'github.repo_security', label: 'Security & Quality' },
+    { key: 'github.repo_wiki', label: 'Wiki' },
+    { key: 'github.repo_insights', label: 'Insights' },
+    { key: 'github.repo_settings', label: 'Settings' },
+    { key: 'github.org_members', label: 'Organization Members' },
+    { key: 'github.org_projects', label: 'Organization Projects' },
+  ],
+  VERCEL: [
+    { key: 'vercel.domains', label: 'Domains' },
+    { key: 'vercel.analytics', label: 'Analytics' },
+    { key: 'vercel.env', label: 'Environment Variables' },
+    { key: 'vercel.storage', label: 'Storage' },
+    { key: 'vercel.integrations', label: 'Integrations' },
+    { key: 'vercel.settings', label: 'Settings' },
+  ],
+  STRIPE: [
+    { key: 'stripe.payments', label: 'Payments' },
+    { key: 'stripe.customers', label: 'Customers' },
+    { key: 'stripe.products', label: 'Products' },
+    { key: 'stripe.billing', label: 'Billing' },
+    { key: 'stripe.balance', label: 'Balance' },
+    { key: 'stripe.reports', label: 'Reports' },
+    { key: 'stripe.developers', label: 'Developers' },
+  ],
+  GODADDY: [
+    { key: 'godaddy.domain', label: 'Domain' },
+    { key: 'godaddy.website', label: 'Website' },
+    { key: 'godaddy.email', label: 'Email' },
+    { key: 'godaddy.store', label: 'Store' },
+    { key: 'godaddy.appointments', label: 'Appointments' },
+    { key: 'godaddy.marketing', label: 'Marketing' },
+    { key: 'godaddy.conversations', label: 'Conversations' },
+    { key: 'godaddy.customers', label: 'Customers' },
+    { key: 'godaddy.deals', label: 'Deals' },
+    { key: 'godaddy.users', label: 'Users' },
+    { key: 'godaddy.app_switcher', label: 'App Switcher' },
+    { key: 'godaddy.my_products', label: 'My Products' },
+    { key: 'godaddy.account_settings', label: 'Account Settings' },
+    { key: 'godaddy.billing', label: 'Renewals & Billing' },
+    { key: 'godaddy.shop', label: 'Shop GoDaddy.com' },
+  ],
+  LINKEDIN: [
+    { key: 'linkedin.my_network', label: 'My Network' },
+    { key: 'linkedin.jobs', label: 'Jobs' },
+    { key: 'linkedin.messaging', label: 'Messaging' },
+    { key: 'linkedin.notifications', label: 'Notifications' },
+  ],
+  SHOPIFY: [
+    { key: 'shopify.orders', label: 'Orders' },
+    { key: 'shopify.products', label: 'Products' },
+    { key: 'shopify.customers', label: 'Customers' },
+    { key: 'shopify.growth', label: 'Growth' },
+    { key: 'shopify.discounts', label: 'Discounts' },
+    { key: 'shopify.content', label: 'Content' },
+    { key: 'shopify.markets', label: 'Markets' },
+    { key: 'shopify.analytics', label: 'Analytics' },
+    { key: 'shopify.sales_channels', label: 'Sales Channels' },
+    { key: 'shopify.apps', label: 'Apps' },
+    { key: 'shopify.settings', label: 'Settings' },
+  ],
+  GST: [
+    { key: 'gst.registration', label: 'Registration' },
+    { key: 'gst.ledgers', label: 'Ledgers' },
+    { key: 'gst.returns', label: 'Returns' },
+    { key: 'gst.payments', label: 'Payments' },
+    { key: 'gst.refunds', label: 'Refunds' },
+  ],
+  RAZORPAY: [
+    { key: 'razorpay.transactions', label: 'Transactions' },
+    { key: 'razorpay.settlements', label: 'Settlements' },
+    { key: 'razorpay.reports', label: 'Reports' },
+    { key: 'razorpay.payment_links', label: 'Payment Links' },
+    { key: 'razorpay.payment_pages', label: 'Payment Pages' },
+    { key: 'razorpay.invoices', label: 'Invoices' },
+    { key: 'razorpay.payment_button', label: 'Payment Button' },
+    { key: 'razorpay.subscriptions', label: 'Subscriptions' },
+    { key: 'razorpay.smart_collect', label: 'Smart Collect' },
+    { key: 'razorpay.optimizer', label: 'Optimizer' },
+    { key: 'razorpay.account_settings', label: 'Account & Settings' },
+  ],
+  UDYAM: [
+    { key: 'udyam.cancellation', label: 'Cancellation' },
+    { key: 'udyam.print_certificate', label: 'Print Certificate' },
+    { key: 'udyam.edit_details', label: 'Edit Details' },
+  ],
+  GMAIL: [
+    { key: 'gmail.inbox', label: 'Inbox' },
+    { key: 'gmail.starred', label: 'Starred' },
+    { key: 'gmail.snoozed', label: 'Snoozed' },
+    { key: 'gmail.sent', label: 'Sent Mail' },
+    { key: 'gmail.drafts', label: 'Drafts' },
+    { key: 'gmail.purchases', label: 'Purchases' },
+    { key: 'gmail.important', label: 'Important' },
+    { key: 'gmail.scheduled', label: 'Scheduled' },
+    { key: 'gmail.all_mail', label: 'All Mail' },
+    { key: 'gmail.spam', label: 'Spam' },
+    { key: 'gmail.trash', label: 'Trash / Bin' },
+    { key: 'gmail.labels', label: 'Labels & Subscriptions' },
+    { key: 'gmail.compose', label: 'Compose' },
+    { key: 'gmail.settings', label: 'Settings' },
+    { key: 'gmail.contacts', label: 'Contacts' },
+  ],
+  INCOMETAX: [
+    { key: 'incometax.efile', label: 'e-File' },
+    { key: 'incometax.authorised_partners', label: 'Authorised Partners' },
+    { key: 'incometax.services', label: 'Services' },
+    { key: 'incometax.ais', label: 'AIS (Annual Information Statement)' },
+    { key: 'incometax.pending_actions', label: 'Pending Actions' },
+    { key: 'incometax.grievances', label: 'Grievances' },
+    { key: 'incometax.help', label: 'Help' },
+    { key: 'incometax.individual_huf', label: 'Individual / HUF' },
+    { key: 'incometax.company', label: 'Company' },
+    { key: 'incometax.non_company', label: 'Non-Company (Firms/LLPs/Trusts)' },
+    { key: 'incometax.tax_professionals', label: 'Tax Professionals & CAs' },
+    { key: 'incometax.downloads', label: 'Downloads' },
+  ],
+};
+
+function resolvePlatformKeyForCapabilities(
+  ...hints: Array<string | null | undefined>
+): string | undefined {
+  for (const h of hints) {
+    const norm = normalizePlatformHint(h ?? undefined);
+    if (norm && PLATFORM_MODULE_CATALOG[norm]) return norm;
+  }
+  return undefined;
+}
+
+function normalizeCapabilitiesSelection(
+  requested: string[] | undefined,
+  availableModules: PlatformModuleOption[],
+): { valid: true; keys: string[] } | { valid: false; unknown: string[] } {
+  if (!requested || requested.length === 0) {
+    return { valid: true, keys: [] };
+  }
+  const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const resolved: string[] = [];
+  const unknown: string[] = [];
+  for (const raw of requested) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const targetNorm = norm(trimmed);
+    const match = availableModules.find((m) => {
+      const suffix = m.key.split('.')[1] ?? '';
+      return (
+        m.key.toLowerCase() === trimmed.toLowerCase() ||
+        m.label.toLowerCase() === trimmed.toLowerCase() ||
+        norm(m.key) === targetNorm ||
+        norm(suffix) === targetNorm ||
+        norm(m.label) === targetNorm
+      );
+    });
+    if (match) {
+      if (!resolved.includes(match.key)) resolved.push(match.key);
+    } else if (
+      availableModules.length === 0 &&
+      /^[a-z0-9._-]+$/i.test(trimmed)
+    ) {
+      if (!resolved.includes(trimmed)) resolved.push(trimmed);
+    } else {
+      unknown.push(trimmed);
+    }
+  }
+  if (unknown.length > 0) {
+    return { valid: false, unknown };
+  }
+  return { valid: true, keys: resolved };
+}
 
 function normalizePlatformHint(raw?: string): string | undefined {
   if (!raw) return undefined;
@@ -443,6 +672,143 @@ export class McpToolsService {
     };
   }
 
+  private async loadSecretsMetadataForVaults(vaultIds: string[]): Promise<
+    Map<
+      string,
+      Array<{
+        id: string;
+        vaultId: string;
+        name: string;
+        description: string | null;
+        type: string;
+      }>
+    >
+  > {
+    const map = new Map<
+      string,
+      Array<{
+        id: string;
+        vaultId: string;
+        name: string;
+        description: string | null;
+        type: string;
+      }>
+    >();
+    if (
+      vaultIds.length === 0 ||
+      typeof this.prisma?.secret?.findMany !== 'function'
+    ) {
+      return map;
+    }
+
+    // Security: metadata only — NEVER select encryptedDek, ciphertext, iv, authTag, or keyMetadataId.
+    const rows = await this.prisma.secret.findMany({
+      where: {
+        vaultId: { in: vaultIds },
+        deletedAt: null,
+        status: { not: 'DELETED' },
+      },
+      select: {
+        id: true,
+        vaultId: true,
+        name: true,
+        description: true,
+        type: true,
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    for (const s of rows) {
+      const list = map.get(s.vaultId) ?? [];
+      list.push(s);
+      map.set(s.vaultId, list);
+    }
+    return map;
+  }
+
+  private resolveTargetSecret(
+    vaultId: string,
+    secrets: Array<{
+      id: string;
+      name: string;
+      description: string | null;
+      type: string;
+    }>,
+    opts: {
+      secretId?: string;
+      secretQuery?: string;
+      hasSecretModel?: boolean;
+    },
+  ) {
+    if (opts.secretId) {
+      const exact = secrets.find((s) => s.id === opts.secretId);
+      if (!exact) {
+        return { status: 'NOT_FOUND' as const, candidates: secrets };
+      }
+      return {
+        status: 'FOUND' as const,
+        scope: SessionScope.SECRET,
+        resourceId: exact.id,
+        secret: exact,
+      };
+    }
+
+    const q = (opts.secretQuery ?? '').trim().toLowerCase();
+    if (q) {
+      const exactName = secrets.filter((s) => s.name.toLowerCase() === q);
+      if (exactName.length === 1) {
+        return {
+          status: 'FOUND' as const,
+          scope: SessionScope.SECRET,
+          resourceId: exactName[0]!.id,
+          secret: exactName[0]!,
+        };
+      }
+      const partial = secrets.filter(
+        (s) =>
+          s.name.toLowerCase().includes(q) ||
+          (s.description ?? '').toLowerCase().includes(q),
+      );
+      if (partial.length === 1) {
+        return {
+          status: 'FOUND' as const,
+          scope: SessionScope.SECRET,
+          resourceId: partial[0]!.id,
+          secret: partial[0]!,
+        };
+      }
+      if (partial.length > 1) {
+        return { status: 'AMBIGUOUS' as const, candidates: partial };
+      }
+      return { status: 'NOT_FOUND' as const, candidates: secrets };
+    }
+
+    if (secrets.length > 1) {
+      return { status: 'MULTIPLE' as const, candidates: secrets };
+    }
+
+    if (secrets.length === 1) {
+      return {
+        status: 'FOUND' as const,
+        scope: SessionScope.SECRET,
+        resourceId: secrets[0]!.id,
+        secret: secrets[0]!,
+      };
+    }
+
+    if (opts.hasSecretModel) {
+      return { status: 'EMPTY' as const, candidates: [] as typeof secrets };
+    }
+
+    // Minimal unit-test mocks without prisma.secret retain legacy fallback.
+    return {
+      status: 'FOUND' as const,
+      scope: SessionScope.VAULT,
+      resourceId: vaultId,
+      secret: null,
+    };
+  }
+
   /**
    * 2. Grant Access (Active Session or Pending Approval per ApprovalPolicyService)
    */
@@ -533,6 +899,104 @@ export class McpToolsService {
       );
     }
 
+    const hasSecretModel = typeof this.prisma?.secret?.findMany === 'function';
+    const secretsMap = await this.loadSecretsMetadataForVaults([
+      targetVault.id,
+    ]);
+    const vaultSecrets = secretsMap.get(targetVault.id) ?? [];
+    const secretRes = this.resolveTargetSecret(targetVault.id, vaultSecrets, {
+      secretId: args.secretId,
+      secretQuery: args.secret,
+      hasSecretModel,
+    });
+
+    const platformKey = resolvePlatformKeyForCapabilities(
+      targetVault.platformId,
+      targetVault.name,
+      args.platform,
+      secretRes.status === 'FOUND' ? secretRes.secret?.name : undefined,
+    );
+    const availableModules = platformKey
+      ? (PLATFORM_MODULE_CATALOG[platformKey] ?? [])
+      : [];
+
+    if (
+      secretRes.status === 'NOT_FOUND' ||
+      secretRes.status === 'AMBIGUOUS' ||
+      secretRes.status === 'MULTIPLE' ||
+      secretRes.status === 'EMPTY'
+    ) {
+      const reasonMap = {
+        NOT_FOUND: 'SECRET_NOT_FOUND',
+        AMBIGUOUS: 'MULTIPLE_SECRETS_MATCHED',
+        MULTIPLE: 'MULTIPLE_SECRETS_IN_VAULT',
+        EMPTY: 'NO_SECRETS_IN_VAULT',
+      } as const;
+      const msgMap = {
+        NOT_FOUND: `No credential in vault "${targetVault.name}" matched "${args.secret || args.secretId || ''}".`,
+        AMBIGUOUS: `Multiple credentials in "${targetVault.name}" matched "${args.secret}". Choose the exact secret.`,
+        MULTIPLE: `Vault "${targetVault.name}" contains ${secretRes.candidates.length} credentials. Ask the user which secret, plus desired permission (EXTENSION vs REVEAL), maxReveals limit, and module restrictions.`,
+        EMPTY: `Vault "${targetVault.name}" does not have any saved credentials yet. Ask the user to add a secret to this vault in WITHUS first.`,
+      } as const;
+      return {
+        status: 'NEEDS_CLARIFICATION',
+        reason: reasonMap[secretRes.status],
+        message: msgMap[secretRes.status],
+        vault: {
+          id: targetVault.id,
+          name: targetVault.name,
+          platform: targetVault.platformId,
+        },
+        availableSecrets: secretRes.candidates.map((s) => ({
+          id: s.id,
+          name: s.name,
+          type: s.type,
+          description: s.description,
+        })),
+        availableModules,
+      };
+    }
+
+    const wantsRestricted =
+      args.accessMode === 'RESTRICTED' ||
+      (Array.isArray(args.capabilities) && args.capabilities.length > 0);
+    let resolvedCapabilities: string[] | null = null;
+
+    if (wantsRestricted) {
+      if (!args.capabilities || args.capabilities.length === 0) {
+        return {
+          status: 'NEEDS_CLARIFICATION',
+          reason: 'CAPABILITIES_REQUIRED_FOR_RESTRICTED_MODE',
+          message: `Restricted access requires choosing one or more modules for ${platformKey || targetVault.name}. Ask the user which modules to allow.`,
+          vault: {
+            id: targetVault.id,
+            name: targetVault.name,
+            platform: targetVault.platformId,
+          },
+          availableModules,
+        };
+      }
+      const normalizedCaps = normalizeCapabilitiesSelection(
+        args.capabilities,
+        availableModules,
+      );
+      if (!normalizedCaps.valid) {
+        return {
+          status: 'NEEDS_CLARIFICATION',
+          reason: 'UNKNOWN_CAPABILITIES',
+          message: `Unknown module option(s): ${normalizedCaps.unknown.join(', ')}. Choose from availableModules.`,
+          vault: {
+            id: targetVault.id,
+            name: targetVault.name,
+            platform: targetVault.platformId,
+          },
+          availableModules,
+        };
+      }
+      resolvedCapabilities =
+        normalizedCaps.keys.length > 0 ? normalizedCaps.keys : null;
+    }
+
     const minutes =
       args.durationMinutes ?? Math.round((args.durationHours ?? 2) * 60);
     const clampedMinutes = Math.min(Math.max(minutes, 5), 43200);
@@ -541,13 +1005,21 @@ export class McpToolsService {
       args.permission === 'REVEAL'
         ? SessionPermission.REVEAL
         : SessionPermission.EXTENSION;
+    const integrationProvider =
+      platformKey ||
+      targetVault.platformId ||
+      normalizePlatformHint(targetVault.name) ||
+      undefined;
 
     const dto = {
       granteeId: targetMember.userId,
-      scope: SessionScope.VAULT,
-      resourceId: targetVault.id,
+      scope: secretRes.scope,
+      resourceId: secretRes.resourceId,
       permission,
       expiresAt,
+      ...(args.maxReveals != null ? { maxReveals: args.maxReveals } : {}),
+      capabilities: resolvedCapabilities,
+      ...(integrationProvider ? { integrationProvider } : {}),
       justification:
         args.reason?.trim() ||
         `Granted via ${context.clientName} MCP by ${context.userEmail}`,
@@ -577,10 +1049,19 @@ export class McpToolsService {
         metadata: this.auditContext(context, {
           status: 'PENDING_APPROVAL',
           granteeEmail: targetMember.user.email,
+          scope: secretRes.scope,
           vaultId: targetVault.id,
           vaultName: targetVault.name,
+          ...(secretRes.secret
+            ? {
+                secretId: secretRes.secret.id,
+                secretName: secretRes.secret.name,
+              }
+            : {}),
           platform: targetVault.platformId,
           durationMinutes: clampedMinutes,
+          maxReveals: args.maxReveals ?? null,
+          capabilities: resolvedCapabilities,
           permission,
         }),
       });
@@ -588,6 +1069,7 @@ export class McpToolsService {
       return {
         status: 'PENDING_APPROVAL',
         approvalId: request.id,
+        scope: secretRes.scope,
         grantee: {
           name: targetMember.user.fullName,
           email: targetMember.user.email,
@@ -597,9 +1079,21 @@ export class McpToolsService {
           name: targetVault.name,
           platform: targetVault.platformId,
         },
+        ...(secretRes.secret
+          ? {
+              secret: {
+                id: secretRes.secret.id,
+                name: secretRes.secret.name,
+                type: secretRes.secret.type,
+              },
+            }
+          : {}),
         permission,
+        accessMode: resolvedCapabilities ? 'RESTRICTED' : 'FULL',
+        capabilities: resolvedCapabilities,
+        maxReveals: args.maxReveals ?? null,
         durationMinutes: clampedMinutes,
-        message: `Access request submitted for approval by the vault owner or workspace admin before ${targetMember.user.fullName || targetMember.user.email} can use ${targetVault.name}.`,
+        message: `Access request submitted for approval by the vault owner or workspace admin before ${targetMember.user.fullName || targetMember.user.email} can use ${secretRes.secret?.name || targetVault.name}.`,
       };
     }
 
@@ -618,10 +1112,16 @@ export class McpToolsService {
       metadata: this.auditContext(context, {
         status: session.status,
         granteeEmail: targetMember.user.email,
+        scope: secretRes.scope,
         vaultId: targetVault.id,
         vaultName: targetVault.name,
+        ...(secretRes.secret
+          ? { secretId: secretRes.secret.id, secretName: secretRes.secret.name }
+          : {}),
         platform: targetVault.platformId,
         durationMinutes: clampedMinutes,
+        maxReveals: args.maxReveals ?? null,
+        capabilities: resolvedCapabilities,
         permission,
       }),
     });
@@ -629,6 +1129,7 @@ export class McpToolsService {
     return {
       status: session.status,
       sessionId: session.id,
+      scope: session.scope,
       grantee: {
         name: targetMember.user.fullName,
         email: targetMember.user.email,
@@ -638,9 +1139,21 @@ export class McpToolsService {
         name: targetVault.name,
         platform: targetVault.platformId,
       },
+      ...(secretRes.secret
+        ? {
+            secret: {
+              id: secretRes.secret.id,
+              name: secretRes.secret.name,
+              type: secretRes.secret.type,
+            },
+          }
+        : {}),
       permission: session.permission,
+      accessMode: resolvedCapabilities ? 'RESTRICTED' : 'FULL',
+      capabilities: resolvedCapabilities,
+      maxReveals: args.maxReveals ?? null,
       expiresAt: session.expiresAt.toISOString(),
-      message: `Granted ${targetMember.user.fullName || targetMember.user.email} ${session.permission === 'EXTENSION' ? 'passwordless extension' : 'reveal'} access to ${targetVault.name} until ${session.expiresAt.toISOString()}.`,
+      message: `Granted ${targetMember.user.fullName || targetMember.user.email} ${session.permission === 'EXTENSION' ? 'passwordless extension' : 'reveal'} access to ${secretRes.secret ? `${targetVault.name} (${secretRes.secret.name})` : targetVault.name}${args.maxReveals ? ` (max ${args.maxReveals} reveals)` : ''}${resolvedCapabilities ? ` [restricted to ${resolvedCapabilities.length} module(s)]` : ''} until ${session.expiresAt.toISOString()}.`,
     };
   }
 
@@ -927,24 +1440,75 @@ export class McpToolsService {
         orderBy: { createdAt: 'desc' },
         take: 50,
       });
-      vaultsSummary = vaults
-        .filter((v) => {
-          if (
-            normPlatform &&
-            (v.platformId ?? '').toUpperCase() !== normPlatform
-          ) {
-            return false;
-          }
-          if (vaultFilter && !v.name.toLowerCase().includes(vaultFilter)) {
-            return false;
-          }
-          return true;
-        })
-        .map((v) => ({
+      const filteredVaults = vaults.filter((v) => {
+        if (
+          normPlatform &&
+          (v.platformId ?? '').toUpperCase() !== normPlatform
+        ) {
+          return false;
+        }
+        if (vaultFilter && !v.name.toLowerCase().includes(vaultFilter)) {
+          return false;
+        }
+        return true;
+      });
+      const secretsByVault = await this.loadSecretsMetadataForVaults(
+        filteredVaults.map((v) => v.id),
+      );
+      vaultsSummary = filteredVaults.map((v) => {
+        const secrets = (secretsByVault.get(v.id) ?? []).map((s) => ({
+          secretId: s.id,
+          name: s.name,
+          type: s.type,
+          description: s.description,
+        }));
+        const platKey = resolvePlatformKeyForCapabilities(
+          v.platformId,
+          v.name,
+          secrets[0]?.name,
+        );
+        return {
           vaultId: v.id,
           name: v.name,
           platform: v.platformId,
           description: v.description,
+          secrets,
+          availableModules: platKey
+            ? (PLATFORM_MODULE_CATALOG[platKey] ?? [])
+            : [],
+        };
+      });
+    }
+
+    let membersSummary: Array<{
+      userId: string;
+      name: string;
+      email: string;
+      role: string;
+    }> = [];
+    if (args.includeMembers !== false && isAdminOrOwner) {
+      const rawMembers = await this.prisma.organizationMember.findMany({
+        where: { organizationId: context.organizationId, removedAt: null },
+        include: {
+          user: {
+            select: {
+              id: true,
+              email: true,
+              fullName: true,
+              isActive: true,
+              deletedAt: true,
+            },
+          },
+        },
+        orderBy: { joinedAt: 'asc' },
+      });
+      membersSummary = rawMembers
+        .filter((m) => m.user && m.user.isActive && !m.user.deletedAt)
+        .map((m) => ({
+          userId: m.userId,
+          name: m.user.fullName,
+          email: m.user.email,
+          role: m.role,
         }));
     }
 
@@ -964,12 +1528,16 @@ export class McpToolsService {
       organization: context.organizationName,
       viewerRole: context.role,
       scopeNote: isAdminOrOwner
-        ? 'Showing organization-wide active delegated sessions and pending requests (metadata only; no passwords or secrets exposed).'
+        ? 'Showing organization-wide active delegated sessions, pending requests, members, and vault/secret/module options (metadata only; no passwords or secrets exposed).'
         : 'Showing your own granted/received sessions and requests (metadata only).',
       activeSessions: filteredSessions.map((s) => ({
         sessionId: s.id,
         status: s.status,
+        scope: s.scope,
         permission: s.permission,
+        maxReveals: (s as any).maxReveals ?? null,
+        revealCount: (s as any).revealCount ?? 0,
+        capabilities: (s as any).capabilities ?? null,
         resourceName: s.resourceName ?? null,
         platform: s.platformId || s.integrationProvider || null,
         granteeName: s.grantee?.fullName ?? '',
@@ -980,6 +1548,7 @@ export class McpToolsService {
       })),
       pendingApprovals,
       vaults: vaultsSummary,
+      ...(membersSummary.length > 0 ? { members: membersSummary } : {}),
     };
   }
 
@@ -1033,7 +1602,7 @@ export class McpToolsService {
           tools: {},
         },
         instructions:
-          'WITHUS Secure Delegated Access MCP. All actions execute under the connected user RBAC permissions and workspace policies. Never fabricate credentials or bypass approvals.',
+          'WITHUS Secure Delegated Access MCP. All actions execute under the connected user RBAC permissions and workspace policies. Never fabricate credentials or bypass approvals. Before calling grant_access when the user has not specified exact details, call view_permissions first so you can help them choose the teammate, exact vault & secret, access type (EXTENSION autofill vs REVEAL password reveal), access mode (FULL vs RESTRICTED specific platform modules), duration, maxReveals limit, and reason.',
       },
     );
 
@@ -1093,7 +1662,7 @@ export class McpToolsService {
       {
         title: 'Grant Delegated Access',
         description:
-          'Grant a teammate time-bounded delegated access to a WITHUS vault or platform (defaults to passwordless Extension access for 2 hours, respecting approval policies).',
+          'Grant a teammate time-bounded delegated access to a WITHUS vault secret with full form parity: teammate, vault, specific secret, permission (EXTENSION passwordless vs REVEAL), accessMode (FULL vs RESTRICTED + capabilities modules), durationHours/Minutes, maxReveals limit, and reason.',
         inputSchema: GrantAccessArgsSchema,
       },
       wrap((args) =>

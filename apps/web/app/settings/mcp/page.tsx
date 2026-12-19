@@ -317,7 +317,7 @@ export default function McpSettingsPage() {
                       ChatGPT
                     </p>
                     <p className="text-[11px] text-[#636366] dark:text-[#AEAEB2] leading-relaxed">
-                      Open <strong>Settings → Apps &amp; Connectors → Create Connector</strong>, paste your link above, choose <strong>OAuth</strong>, and click <strong>Allow Access</strong>.
+                      Go to your ChatGPT dashboard → click <strong>Plugins</strong> in the left sidebar → click <strong>Add → Add custom MCP server</strong> <em>(if hidden, turn Developer mode on in Settings)</em> → paste your link above → keep <strong>Server URL</strong> &amp; <strong>OAuth</strong>, tick confirm, click <strong>Create</strong>, then click <strong>Allow Access</strong>.
                     </p>
                   </div>
 
@@ -326,7 +326,7 @@ export default function McpSettingsPage() {
                       Claude
                     </p>
                     <p className="text-[11px] text-[#636366] dark:text-[#AEAEB2] leading-relaxed">
-                      Open <strong>Settings → Connectors → Add custom connector</strong>, paste your link above, and click <strong>Allow Access</strong>.
+                      Go to your Claude dashboard → click <strong>Plugins</strong> in the left sidebar → click <strong>Add → Add custom connector</strong> → paste your link above <em>(OAuth + DCR auto-detect)</em> → click <strong>Add → Connect</strong>, then click <strong>Allow Access</strong>.
                     </p>
                   </div>
                 </div>
