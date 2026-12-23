@@ -31,11 +31,26 @@ import {
   RefreshDto,
   ForgotPasswordDto,
   ResetPasswordDto,
+  EmailOtpRequestDto,
+  EmailOtpVerifyDto,
 } from './dto/auth.dto';
+import { z } from 'zod';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
 import type { Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
+
+const EmailOtpRequestSchema = z.object({
+  email: z.string().trim().toLowerCase().email('Enter a valid email address'),
+});
+
+const EmailOtpVerifySchema = z.object({
+  email: z.string().trim().toLowerCase().email('Enter a valid email address'),
+  code: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, 'Enter the 6-digit sign-in code'),
+});
 
 @ApiTags('Auth')
 @Controller('auth')
@@ -195,6 +210,49 @@ export class AuthController {
   @UsePipes(new ZodValidationPipe(ResetPasswordSchema))
   async resetPassword(@Body() dto: ResetPasswordDto) {
     return this.authService.resetPassword(dto.token, dto.password);
+  }
+
+  /**
+   * POST /api/v1/auth/email-otp/request
+   * Sends a 6-digit passwordless sign-in code for an existing account.
+   * Always returns a generic response to prevent email enumeration.
+   */
+  @Post('email-otp/request')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Request a 6-digit email sign-in code' })
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  @UsePipes(new ZodValidationPipe(EmailOtpRequestSchema))
+  async requestEmailOtp(@Body() dto: EmailOtpRequestDto, @Ip() ip: string) {
+    return this.authService.requestEmailOtp(dto.email, ip);
+  }
+
+  /**
+   * POST /api/v1/auth/email-otp/verify
+   * Verifies a 6-digit email code and issues standard session tokens/cookies.
+   */
+  @Post('email-otp/verify')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Verify a 6-digit email sign-in code and log in' })
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @UsePipes(new ZodValidationPipe(EmailOtpVerifySchema))
+  async verifyEmailOtp(
+    @Body() dto: EmailOtpVerifyDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Ip() ip: string,
+  ) {
+    const isExtension = req.headers['x-extension-client'] === 'withus-mv3';
+    const result = await this.authService.verifyEmailOtp(
+      dto.email,
+      dto.code,
+      ip,
+      req.headers['user-agent'],
+      isExtension,
+    );
+    if (!isExtension) {
+      this.setAuthCookies(res, result.accessToken, result.refreshToken);
+    }
+    return result;
   }
 
   @Get('invites/:token')

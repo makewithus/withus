@@ -17,6 +17,9 @@ import {
   normalizeToVaultPlatformId,
 } from './platform-ecosystem.catalog';
 
+// Prisma's insensitive `equals` compiles to ILIKE, where `_` and `%` in an email are wildcards.
+const escapeLike = (s: string) => s.replace(/[\\%_]/g, '\\$&');
+
 export const AUDIT_LOGIN_ACTIONS = [
   'user.login',
   'user.login.google',
@@ -1049,7 +1052,7 @@ export class SuperAdminService {
 
     const user = await this.prisma.user.findFirst({
       where: {
-        email: { equals: normalizedEmail, mode: 'insensitive' },
+        email: { equals: escapeLike(normalizedEmail), mode: 'insensitive' },
         deletedAt: null,
       },
       select: {

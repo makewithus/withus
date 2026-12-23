@@ -1,6 +1,8 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import request from 'supertest';
 import { AuthController } from './auth.controller';
 import { AuthService, GoogleOAuthError } from './auth.service';
+import { csrfMiddleware } from '../common/middleware/csrf.middleware';
 
 describe('AuthController', () => {
   let controller: AuthController;
@@ -57,6 +59,22 @@ describe('AuthController', () => {
       isNewUser: true,
     }),
     issueMobileExchangeCode: jest.fn().mockResolvedValue('mobile-code-123'),
+    requestEmailOtp: jest.fn().mockResolvedValue({
+      success: true,
+      message: 'If that email is registered, we sent a 6-digit sign-in code.',
+      cooldownSeconds: 60,
+    }),
+    verifyEmailOtp: jest.fn().mockResolvedValue({
+      accessToken: 'otp-access',
+      refreshToken: 'otp-refresh',
+      user: {
+        id: 'user-1',
+        email: 'test@test.com',
+        fullName: 'Test User',
+        isSuperAdmin: false,
+      },
+      organization: { id: 'org-1', name: 'Corp', role: 'OWNER' },
+    }),
   };
 
   beforeEach(async () => {
@@ -404,6 +422,84 @@ describe('AuthController', () => {
       expect(resOk.redirect).toHaveBeenCalledWith(
         '/auth/callback/sso?provider=github&redirect=%2Fvaults&new=1',
       );
+    });
+  });
+
+  describe('Email OTP HTTP + CSRF + ZodValidationPipe integration', () => {
+    it('allows exact email-otp routes without CSRF, enforces Zod + cookies, and blocks prefix-bypass paths', async () => {
+      const moduleRef = await Test.createTestingModule({
+        controllers: [AuthController],
+        providers: [{ provide: AuthService, useValue: mockAuthService }],
+      }).compile();
+      const app = moduleRef.createNestApplication();
+      app.setGlobalPrefix('api/v1');
+      app.use((req: any, _res: any, next: any) => {
+        req.cookies = req.cookies || {};
+        next();
+      });
+      app.use(csrfMiddleware);
+      await app.init();
+
+      try {
+        // 1. Bad email rejected with 400 by ZodValidationPipe
+        await request(app.getHttpServer())
+          .post('/api/v1/auth/email-otp/request')
+          .send({ email: 'not-an-email' })
+          .expect(400);
+
+        // 2. Valid email trimmed + lowercased and passes through with @Ip()
+        const reqRes = await request(app.getHttpServer())
+          .post('/api/v1/auth/email-otp/request')
+          .send({ email: '  Test@Test.com ' })
+          .expect(200);
+        expect(reqRes.body.success).toBe(true);
+        expect(mockAuthService.requestEmailOtp).toHaveBeenCalledWith(
+          'test@test.com',
+          expect.any(String),
+        );
+
+        // 3. Non-6-digit code rejected with 400
+        await request(app.getHttpServer())
+          .post('/api/v1/auth/email-otp/verify')
+          .send({ email: 'test@test.com', code: '12ab56' })
+          .expect(400);
+
+        // 4. Web verify sets httpOnly session cookies
+        const webRes = await request(app.getHttpServer())
+          .post('/api/v1/auth/email-otp/verify')
+          .send({ email: 'Test@Test.com', code: '123456' })
+          .expect(200);
+        expect(mockAuthService.verifyEmailOtp).toHaveBeenCalledWith(
+          'test@test.com',
+          '123456',
+          expect.any(String),
+          undefined,
+          false,
+        );
+        const setCookies = (webRes.headers['set-cookie'] ?? []) as string[];
+        expect(setCookies.some((c) => c.startsWith('sdap_token='))).toBe(true);
+        expect(
+          setCookies.some((c) => c.startsWith('sdap_refresh_token=')),
+        ).toBe(true);
+
+        // 5. Extension client receives JSON tokens without setting browser session cookies
+        const extRes = await request(app.getHttpServer())
+          .post('/api/v1/auth/email-otp/verify')
+          .set('x-extension-client', 'withus-mv3')
+          .send({ email: 'test@test.com', code: '123456' })
+          .expect(200);
+        const extCookies = (extRes.headers['set-cookie'] ?? []) as string[];
+        expect(extCookies.some((c) => c.startsWith('sdap_token='))).toBe(false);
+        expect(extRes.body.accessToken).toBe('otp-access');
+
+        // 6. Tightened endsWith() blocks CSRF bypass on lookalike paths
+        await request(app.getHttpServer())
+          .post('/api/v1/auth/email-otp/verify/evil')
+          .send({ email: 'test@test.com', code: '123456' })
+          .expect(403);
+      } finally {
+        await app.close();
+      }
     });
   });
 });

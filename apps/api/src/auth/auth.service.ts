@@ -15,10 +15,23 @@ import * as crypto from 'crypto';
 import { randomUUID } from 'crypto';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { ConfigService } from '@nestjs/config';
+import type { Prisma } from '@prisma/client';
 import {
   OrganizationCreatedEvent,
   InvitationAcceptedEvent,
 } from '../organizations/organizations.events';
+
+const EMAIL_OTP_TTL_MS = 10 * 60 * 1000;
+const EMAIL_OTP_COOLDOWN_MS = 60 * 1000;
+const EMAIL_OTP_HOUR_MS = 60 * 60 * 1000;
+const EMAIL_OTP_MAX_PER_HOUR = 5;
+const EMAIL_OTP_MAX_ATTEMPTS = 5;
+const EMAIL_OTP_KIND = 'EMAIL_OTP';
+const EMAIL_OTP_GENERIC_MSG =
+  'If that email is registered, we sent a 6-digit sign-in code.';
+
+// Prisma's insensitive `equals` compiles to ILIKE, where `_` and `%` in an email are wildcards.
+const escapeLike = (s: string) => s.replace(/[\\%_]/g, '\\$&');
 
 const ENTERPRISE_USER_LIMITS: Record<string, number> = {
   FREE: 2,
@@ -543,6 +556,313 @@ export class AuthService {
 </html>`;
   }
 
+  private emailOtpTokenHash(email: string): string {
+    return crypto
+      .createHash('sha256')
+      .update(`${EMAIL_OTP_KIND}:${email}`)
+      .digest('hex');
+  }
+
+  private hashEmailOtpCode(email: string, code: string): string {
+    const secret =
+      this.config.get<string>('EMAIL_OTP_SECRET') ||
+      this.config.get<string>('VAULT_ENCRYPTION_KEY');
+    if (!secret) {
+      throw new Error(
+        'EMAIL_OTP_SECRET or VAULT_ENCRYPTION_KEY must be configured.',
+      );
+    }
+    return crypto
+      .createHmac('sha256', secret)
+      .update(`${EMAIL_OTP_KIND}:${email}:${code}`)
+      .digest('hex');
+  }
+
+  private buildEmailOtpHtml(code: string): string {
+    return `
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8" /><title>Your WITHUS sign-in code</title></head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f8fafc; margin: 0; padding: 40px 0;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="max-width: 480px; margin: 0 auto;">
+    <tr>
+      <td style="background: #ffffff; border-radius: 12px; padding: 40px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+        <div style="text-align: center; margin-bottom: 28px;">
+          <div style="display: inline-flex; background: #0f172a; color: white; padding: 8px 16px; border-radius: 8px; font-size: 14px; font-weight: 600;">🔐 WITHUS</div>
+        </div>
+        <h1 style="font-size: 20px; font-weight: 700; color: #0f172a; margin: 0 0 8px 0; text-align: center;">Your sign-in code</h1>
+        <p style="font-size: 14px; color: #64748b; margin: 0 0 24px 0; text-align: center; line-height: 1.6;">
+          Enter this one-time code to sign in to your WITHUS account. It expires in <strong>10 minutes</strong>.
+        </p>
+        <div style="text-align: center; margin-bottom: 24px;">
+          <div style="display: inline-block; background: #f1f5f9; border: 1px solid #e2e8f0; color: #0f172a; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 28px; font-weight: 700; letter-spacing: 8px; padding: 14px 24px; border-radius: 10px;">${code}</div>
+        </div>
+        <p style="font-size: 12px; color: #94a3b8; text-align: center; margin: 0; line-height: 1.6;">
+          If you didn't request this code, you can safely ignore this email.<br/>
+          Never share this code with anyone.
+        </p>
+        <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 24px 0;" />
+        <p style="font-size: 11px; color: #cbd5e1; text-align: center; margin: 0;">WITHUS — Secure Delegated Access Platform</p>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+  }
+
+  /**
+   * Requests a passwordless 6-digit email sign-in code for an existing active user.
+   * Reuses SsoFlowChallenge (no DB migration), stores only HMAC hash, enforces
+   * 60s resend cooldown + 5/hour cap, and always returns a generic response.
+   */
+  async requestEmailOtp(rawEmail: string, ipAddress?: string) {
+    const email = rawEmail.trim().toLowerCase();
+    const user = await this.prisma.user.findFirst({
+      where: { email: { equals: escapeLike(email), mode: 'insensitive' } },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    if (user && user.isActive && !user.deletedAt) {
+      const now = Date.now();
+      const tokenHash = this.emailOtpTokenHash(email);
+      const existing = await this.prisma.ssoFlowChallenge.findUnique({
+        where: { tokenHash },
+      });
+      const prev = (existing?.payload as Record<string, unknown> | null) ?? {};
+      const lastSentAt = Number(prev.lastSentAt ?? 0);
+      const prevWindowStart = Number(prev.windowStart ?? 0);
+      const prevSentCount = Number(prev.sentCountHour ?? 0);
+
+      const inSameWindow =
+        prevWindowStart > 0 && now - prevWindowStart < EMAIL_OTP_HOUR_MS;
+      const underCooldown =
+        lastSentAt > 0 && now - lastSentAt < EMAIL_OTP_COOLDOWN_MS;
+      const overHourlyCap =
+        inSameWindow && prevSentCount >= EMAIL_OTP_MAX_PER_HOUR;
+
+      if (!underCooldown && !overHourlyCap) {
+        const code = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
+        const payload = {
+          codeHash: this.hashEmailOtpCode(email, code),
+          attempts: 0,
+          maxAttempts: EMAIL_OTP_MAX_ATTEMPTS,
+          lastSentAt: now,
+          windowStart: inSameWindow ? prevWindowStart : now,
+          sentCountHour: inSameWindow ? prevSentCount + 1 : 1,
+          ipAddress: ipAddress ?? null,
+        };
+
+        await this.prisma.ssoFlowChallenge.upsert({
+          where: { tokenHash },
+          create: {
+            kind: EMAIL_OTP_KIND,
+            tokenHash,
+            payload,
+            expiresAt: new Date(now + EMAIL_OTP_TTL_MS),
+            consumedAt: null,
+          },
+          update: {
+            kind: EMAIL_OTP_KIND,
+            payload,
+            expiresAt: new Date(now + EMAIL_OTP_TTL_MS),
+            consumedAt: null,
+          },
+        });
+
+        // Not awaited: mail latency would reveal which emails are registered. send() never rejects.
+        void this.mailer.send({
+          to: user.email,
+          subject: 'Your WITHUS sign-in code',
+          html: this.buildEmailOtpHtml(code),
+          text: `Your WITHUS sign-in code is: ${code}\n\nIt expires in 10 minutes. Never share this code with anyone.`,
+        });
+
+        this.logger.log(`Email OTP requested for user ${user.id}`);
+      }
+    }
+
+    return {
+      success: true,
+      message: EMAIL_OTP_GENERIC_MSG,
+      cooldownSeconds: 60,
+    };
+  }
+
+  /**
+   * Verifies a 6-digit email sign-in code with constant-time hash comparison,
+   * 5-attempt lockout, and atomic single-use consumption, then issues the same
+   * session tokens/cookies and displacement rules as password login().
+   */
+  async verifyEmailOtp(
+    rawEmail: string,
+    rawCode: string,
+    ipAddress?: string,
+    userAgent?: string,
+    isExtension: boolean = false,
+  ) {
+    const email = rawEmail.trim().toLowerCase();
+    const code = rawCode.trim();
+    const invalidMsg =
+      'Invalid or expired sign-in code. Please request a new one.';
+    const now = new Date();
+    const tokenHash = this.emailOtpTokenHash(email);
+
+    const challenge = await this.prisma.ssoFlowChallenge.findUnique({
+      where: { tokenHash },
+    });
+
+    if (
+      !challenge ||
+      challenge.kind !== EMAIL_OTP_KIND ||
+      challenge.consumedAt ||
+      challenge.expiresAt <= now
+    ) {
+      throw new UnauthorizedException(invalidMsg);
+    }
+
+    const payload = (challenge.payload as Record<string, unknown> | null) ?? {};
+    const storedHash =
+      typeof payload.codeHash === 'string' ? payload.codeHash : '';
+    const attempts = Number(payload.attempts ?? 0);
+    const maxAttempts = Number(payload.maxAttempts ?? EMAIL_OTP_MAX_ATTEMPTS);
+
+    if (!storedHash || attempts >= maxAttempts) {
+      throw new UnauthorizedException(invalidMsg);
+    }
+
+    // Claim the attempt before comparing, so parallel guesses can't share one.
+    const reserved = {
+      ...payload,
+      attempts: attempts + 1,
+    } as Prisma.InputJsonObject;
+    const claimed = await this.prisma.ssoFlowChallenge.updateMany({
+      where: {
+        id: challenge.id,
+        consumedAt: null,
+        payload: { equals: challenge.payload as Prisma.InputJsonObject },
+      },
+      data: { payload: reserved },
+    });
+    if (claimed.count !== 1) {
+      throw new UnauthorizedException(invalidMsg);
+    }
+
+    const candidateHash = this.hashEmailOtpCode(email, code);
+    const storedBuf = Buffer.from(storedHash, 'utf8');
+    const candidateBuf = Buffer.from(candidateHash, 'utf8');
+    const matches =
+      storedBuf.length === candidateBuf.length &&
+      crypto.timingSafeEqual(storedBuf, candidateBuf);
+
+    if (!matches) {
+      if (attempts + 1 >= maxAttempts) {
+        // A resend reuses this row; the payload match keeps us from consuming the new code.
+        await this.prisma.ssoFlowChallenge.updateMany({
+          where: {
+            id: challenge.id,
+            consumedAt: null,
+            payload: { equals: reserved },
+          },
+          data: { consumedAt: now },
+        });
+      }
+      throw new UnauthorizedException(invalidMsg);
+    }
+
+    const consumed = await this.prisma.ssoFlowChallenge.updateMany({
+      where: {
+        id: challenge.id,
+        consumedAt: null,
+        expiresAt: { gt: now },
+        payload: { equals: reserved },
+      },
+      data: { consumedAt: now },
+    });
+    if (consumed.count !== 1) {
+      throw new UnauthorizedException(invalidMsg);
+    }
+
+    const user = await this.prisma.user.findFirst({
+      where: { email: { equals: escapeLike(email), mode: 'insensitive' } },
+      orderBy: { createdAt: 'asc' },
+    });
+    if (!user || !user.isActive || user.deletedAt) {
+      throw new UnauthorizedException(invalidMsg);
+    }
+
+    const { refreshToken, rawToken } = this.generateRefreshToken();
+    const newLoginFamilyId = randomUUID();
+    const clientFilter = isExtension
+      ? { deviceInfo: { path: ['client'], equals: 'extension' } }
+      : { NOT: { deviceInfo: { path: ['client'], equals: 'extension' } } };
+
+    await this.prisma.refreshToken.updateMany({
+      where: {
+        userId: user.id,
+        isRevoked: false,
+        expiresAt: { gt: new Date() },
+        ...clientFilter,
+      },
+      data: {
+        isRevoked: true,
+        revokedAt: new Date(),
+        replacedByTokenId: 'SESSION_DISPLACED',
+      },
+    });
+
+    await this.prisma.refreshToken.create({
+      data: {
+        userId: user.id,
+        tokenHash: refreshToken.hash,
+        familyId: newLoginFamilyId,
+        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+        ipAddress,
+        userAgent,
+        deviceInfo: { client: isExtension ? 'extension' : 'web' },
+      },
+    });
+
+    const accessToken = this.tokenService.generateAccessToken(
+      user.id,
+      user.email,
+      newLoginFamilyId,
+    );
+    const firstMembership = await this.resolveDefaultMembership(user.id);
+
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: {
+        lastLoginAt: new Date(),
+        emailVerifiedAt: user.emailVerifiedAt || new Date(),
+      },
+    });
+
+    if (firstMembership?.organizationId) {
+      this.eventEmitter.emit('audit.log', {
+        organizationId: firstMembership.organizationId,
+        action: 'user.login',
+        actorId: user.id,
+        resourceType: 'USER',
+        resourceId: user.id,
+        metadata: { ipAddress, userAgent, method: 'email_otp' },
+      });
+    }
+
+    return {
+      accessToken,
+      refreshToken: rawToken,
+      user: {
+        id: user.id,
+        email: user.email,
+        fullName: user.fullName,
+        isSuperAdmin: user.isSuperAdmin ?? false,
+      },
+      organization: firstMembership
+        ? { ...firstMembership.organization, role: firstMembership.role }
+        : null,
+    };
+  }
+
   /**
    * Checks if the current access token session has been displaced by a new login.
    *
@@ -1026,7 +1346,7 @@ export class AuthService {
 
     // Case-insensitive: register() stores emails as typed, external IdPs return normalized email.
     let user = await this.prisma.user.findFirst({
-      where: { email: { equals: email, mode: 'insensitive' } },
+      where: { email: { equals: escapeLike(email), mode: 'insensitive' } },
       orderBy: { createdAt: 'asc' },
     });
     let isNewUser = false;
@@ -1205,7 +1525,7 @@ export class AuthService {
         ? await this.prisma.organizationInvitation.findFirst({
             where: {
               organizationId: enterpriseOrg.organizationId,
-              email: { equals: email, mode: 'insensitive' },
+              email: { equals: escapeLike(email), mode: 'insensitive' },
               status: 'PENDING',
               expiresAt: { gt: new Date() },
             },
@@ -1928,7 +2248,7 @@ export class AuthService {
         ? await this.prisma.organizationInvitation.findFirst({
             where: {
               organizationId: enterpriseOrg.organizationId,
-              email: { equals: email, mode: 'insensitive' },
+              email: { equals: escapeLike(email), mode: 'insensitive' },
               status: 'PENDING',
               expiresAt: { gt: new Date() },
             },
