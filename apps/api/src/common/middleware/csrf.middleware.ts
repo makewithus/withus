@@ -51,7 +51,9 @@ export function csrfMiddleware(
     req.path.includes('/auth/refresh') ||
     req.path.includes('/auth/register') ||
     req.path.includes('/auth/forgot-password') ||
-    req.path.includes('/auth/reset-password');
+    req.path.includes('/auth/reset-password') ||
+    req.path.endsWith('/auth/email-otp/request') ||
+    req.path.endsWith('/auth/email-otp/verify');
 
   // HDFC return URL and webhook are public endpoints — HDFC never sends a CSRF token.
   // billing/return: browser redirect from HDFC after payment.

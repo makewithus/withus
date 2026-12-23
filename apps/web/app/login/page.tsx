@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, Suspense } from 'react';
+import { useState, useEffect, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   Loader2,
@@ -71,6 +71,11 @@ function LoginForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [authBannerError, setAuthBannerError] = useState('');
   const [providers, setProviders] = useState<AuthProvidersAvailability | null>(null);
+  const [loginMode, setLoginMode] = useState<'password' | 'otp'>('password');
+  const [otpStep, setOtpStep] = useState<'email' | 'code'>('email');
+  const [otpCode, setOtpCode] = useState('');
+  const [otpCooldown, setOtpCooldown] = useState(0);
+  const otpInputRefs = useRef<Array<HTMLInputElement | null>>([]);
   /* Temporarily disabled: Company SSO / Okta login state & handlers
   const [ssoOpen, setSsoOpen] = useState(false);
   const [ssoEmail, setSsoEmail] = useState('');
@@ -107,6 +112,12 @@ function LoginForm() {
     const query = params.toString();
     router.replace(query ? `/login?${query}` : '/login');
   }, [searchParams, toast, router]);
+
+  useEffect(() => {
+    if (otpCooldown <= 0) return;
+    const timer = setTimeout(() => setOtpCooldown((c) => c - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [otpCooldown]);
 
   const startOAuth = (provider: 'google' | 'microsoft' | 'github') => {
     const target = redirectParam
@@ -160,6 +171,33 @@ function LoginForm() {
   };
   */
 
+  const completeLoginSession = async (data: {
+    user?: { fullName?: string; isSuperAdmin?: boolean; [k: string]: unknown };
+    organization?: Record<string, unknown> | null;
+  }) => {
+    if (!data?.user) {
+      toast('error', 'Invalid response from server. Please try again.');
+      return;
+    }
+    const sessionUser = {
+      ...data.user,
+      isSuperAdmin: data.user.isSuperAdmin ?? false,
+    };
+    await applySessionWithPreferredOrg(
+      sessionUser as Parameters<typeof applySessionWithPreferredOrg>[0],
+      data.organization as Parameters<typeof applySessionWithPreferredOrg>[1],
+      () => organizationsApi.getMemberships(),
+      redirectParam.includes('/invite/'),
+    );
+    refreshContext();
+    toast('success', `Welcome back, ${data.user?.fullName?.split(' ')[0] || 'there'}!`);
+    if (data.user.isSuperAdmin) {
+      router.push('/superadmin');
+    } else {
+      router.push(redirectParam || '/dashboard');
+    }
+  };
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -175,29 +213,127 @@ function LoginForm() {
     setLoading(true);
     try {
       const response = await apiClient.post('/auth/login', { email, password });
-      if (response.data?.user) {
-        const sessionUser = {
-          ...response.data.user,
-          isSuperAdmin: response.data.user.isSuperAdmin ?? false,
-        };
-        await applySessionWithPreferredOrg(
-          sessionUser,
-          response.data.organization,
-          () => organizationsApi.getMemberships(),
-          redirectParam.includes('/invite/'),
-        );
-        refreshContext();
-        toast('success', `Welcome back, ${response.data.user?.fullName?.split(' ')[0] || 'there'}!`);
-        if (response.data.user.isSuperAdmin) {
-          router.push('/superadmin');
-        } else {
-          router.push(redirectParam || '/dashboard');
-        }
-      } else {
-        toast('error', 'Invalid response from server. Please try again.');
-      }
+      await completeLoginSession(response.data);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Login failed. Please try again.';
+      toast('error', msg);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const requestEmailOtpCode = async () => {
+    const trimmed = email.trim();
+    if (!trimmed) {
+      toast('warning', 'Please enter your email address.');
+      return;
+    }
+    setLoading(true);
+    setAuthBannerError('');
+    try {
+      const { data } = await apiClient.post<{
+        success: boolean;
+        message: string;
+        cooldownSeconds?: number;
+      }>('/auth/email-otp/request', { email: trimmed });
+      setOtpStep('code');
+      setOtpCode('');
+      setOtpCooldown(data?.cooldownSeconds ?? 60);
+      toast('success', "If you don't get a code, wait a minute or use your password.");
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Could not send sign-in code. Please try again.';
+      toast('error', msg);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleOtpDigitChange = (index: number, raw: string) => {
+    const digits = raw.replace(/\D/g, '');
+    if (!digits) {
+      setOtpCode(otpCode.slice(0, index) + otpCode.slice(index + 1));
+      return;
+    }
+    if (digits.length > 1) {
+      const start = digits.length >= 6 ? 0 : Math.min(index, otpCode.length);
+      const next = (
+        otpCode.slice(0, start) +
+        digits +
+        otpCode.slice(start + digits.length)
+      ).slice(0, 6);
+      setOtpCode(next);
+      otpInputRefs.current[Math.min(start + digits.length, 5)]?.focus();
+      return;
+    }
+    const targetIdx = Math.min(index, otpCode.length);
+    const next = (
+      otpCode.slice(0, targetIdx) +
+      digits +
+      otpCode.slice(targetIdx + 1)
+    ).slice(0, 6);
+    setOtpCode(next);
+    if (targetIdx < 5) otpInputRefs.current[targetIdx + 1]?.focus();
+  };
+
+  const handleOtpKeyDown = (
+    index: number,
+    e: React.KeyboardEvent<HTMLInputElement>,
+  ) => {
+    if (e.key === 'Backspace' && !otpCode[index] && index > 0) {
+      otpInputRefs.current[index - 1]?.focus();
+    } else if (e.key === 'ArrowLeft' && index > 0) {
+      e.preventDefault();
+      otpInputRefs.current[index - 1]?.focus();
+    } else if (e.key === 'ArrowRight' && index < 5) {
+      e.preventDefault();
+      otpInputRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleOtpPaste = (
+    index: number,
+    e: React.ClipboardEvent<HTMLInputElement>,
+  ) => {
+    e.preventDefault();
+    const digits = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
+    if (!digits) return;
+    if (digits.length >= 6) {
+      setOtpCode(digits);
+      otpInputRefs.current[5]?.focus();
+      return;
+    }
+    const start = Math.min(index, otpCode.length);
+    const next = (
+      otpCode.slice(0, start) +
+      digits +
+      otpCode.slice(start + digits.length)
+    ).slice(0, 6);
+    setOtpCode(next);
+    otpInputRefs.current[Math.min(start + digits.length, 5)]?.focus();
+  };
+
+  const handleOtpSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (otpStep === 'email') {
+      await requestEmailOtpCode();
+      return;
+    }
+    const cleanCode = otpCode.replace(/\D/g, '');
+    if (cleanCode.length !== 6) {
+      toast('warning', 'Enter the 6-digit code sent to your email.');
+      return;
+    }
+    setLoading(true);
+    setAuthBannerError('');
+    try {
+      const response = await apiClient.post('/auth/email-otp/verify', {
+        email: email.trim(),
+        code: cleanCode,
+      });
+      await completeLoginSession(response.data);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Invalid or expired sign-in code.';
+      setAuthBannerError(msg);
       toast('error', msg);
     } finally {
       setLoading(false);
@@ -338,10 +474,18 @@ function LoginForm() {
                 />
               </div>
               <h2 className="text-2xl sm:text-[26px] font-medium tracking-tight text-white">
-                Welcome back
+                {loginMode === 'otp'
+                  ? otpStep === 'code'
+                    ? 'Check your email'
+                    : 'Sign in with code'
+                  : 'Welcome back'}
               </h2>
               <p className="text-xs sm:text-sm text-white/80 mt-1 font-normal">
-                Sign in to your workspace
+                {loginMode === 'otp'
+                  ? otpStep === 'code'
+                    ? 'Enter the 6-digit verification code'
+                    : "We'll send a one-time code to your inbox"
+                  : 'Sign in to your workspace'}
               </p>
             </div>
 
@@ -375,96 +519,246 @@ function LoginForm() {
 
             {/* External Auth Error Banner */}
             {authBannerError && (
-              <div className="mb-4 p-3 bg-rose-500/20 border border-rose-400/35 rounded-2xl text-xs flex items-start gap-2.5">
+              <div role="alert" className="mb-4 p-3 bg-rose-500/20 border border-rose-400/35 rounded-2xl text-xs flex items-start gap-2.5">
                 <AlertCircle className="w-4 h-4 text-rose-200 flex-shrink-0 mt-0.5" />
                 <p className="text-rose-100 leading-snug">{authBannerError}</p>
               </div>
             )}
 
             {/* Form */}
-            <form onSubmit={handleLogin} className="space-y-4">
-              {/* Email Address */}
-              <div className="space-y-1.5">
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-white/90">
-                  EMAIL ADDRESS
-                </label>
-                <div className="relative">
-                  <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-white/70" />
-                  <input
-                    type="email"
-                    required
-                    autoComplete="email"
-                    style={{ colorScheme: 'dark' }}
-                    className="w-full h-11 pl-10 pr-4 bg-white/[0.12] hover:bg-white/[0.16] focus:bg-white/[0.20] border border-white/25 focus:border-white/60 focus:ring-2 focus:ring-white/20 rounded-full text-sm font-medium text-white placeholder:text-white/50 focus:outline-none transition-all shadow-[inset_0_1px_2px_rgba(0,0,0,0.15)] [color-scheme:dark]"
-                    placeholder="name@company.com"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                  />
+            <form
+              onSubmit={loginMode === 'password' ? handleLogin : handleOtpSubmit}
+              className="space-y-4"
+            >
+              {/* Email Address (hidden in OTP code step — replaced by compact recipient chip) */}
+              {!(loginMode === 'otp' && otpStep === 'code') && (
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-white/90">
+                    EMAIL ADDRESS
+                  </label>
+                  <div className="relative">
+                    <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-white/70" />
+                    <input
+                      type="email"
+                      required
+                      autoComplete="email"
+                      style={{ colorScheme: 'dark' }}
+                      className="w-full h-11 pl-10 pr-4 bg-white/[0.12] hover:bg-white/[0.16] focus:bg-white/[0.20] border border-white/25 focus:border-white/60 focus:ring-2 focus:ring-white/20 rounded-full text-sm font-medium text-white placeholder:text-white/50 focus:outline-none transition-all shadow-[inset_0_1px_2px_rgba(0,0,0,0.15)] [color-scheme:dark]"
+                      placeholder="name@company.com"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
 
-              {/* Password */}
-              <div className="space-y-1.5">
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-white/90">
-                  PASSWORD
-                </label>
-                <div className="relative">
-                  <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-white/70" />
-                  <input
-                    type={showPassword ? "text" : "password"}
-                    required
-                    autoComplete="current-password"
-                    style={{ colorScheme: 'dark' }}
-                    className="w-full h-11 pl-10 pr-10 bg-white/[0.12] hover:bg-white/[0.16] focus:bg-white/[0.20] border border-white/25 focus:border-white/60 focus:ring-2 focus:ring-white/20 rounded-full text-sm font-medium text-white placeholder:text-white/50 focus:outline-none transition-all shadow-[inset_0_1px_2px_rgba(0,0,0,0.15)] [color-scheme:dark]"
-                    placeholder="••••••••"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                  />
+              {loginMode === 'password' ? (
+                <>
+                  {/* Password */}
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-white/90">
+                      PASSWORD
+                    </label>
+                    <div className="relative">
+                      <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-white/70" />
+                      <input
+                        type={showPassword ? "text" : "password"}
+                        required
+                        autoComplete="current-password"
+                        style={{ colorScheme: 'dark' }}
+                        className="w-full h-11 pl-10 pr-10 bg-white/[0.12] hover:bg-white/[0.16] focus:bg-white/[0.20] border border-white/25 focus:border-white/60 focus:ring-2 focus:ring-white/20 rounded-full text-sm font-medium text-white placeholder:text-white/50 focus:outline-none transition-all shadow-[inset_0_1px_2px_rgba(0,0,0,0.15)] [color-scheme:dark]"
+                        placeholder="••••••••"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute right-3.5 top-1/2 -translate-y-1/2 text-white/70 hover:text-white transition-colors"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Keep me signed in & Forgot Password */}
+                  <div className="flex items-center justify-between text-xs pt-0.5">
+                    <label className="flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={keepSignedIn}
+                        onChange={(e) => setKeepSignedIn(e.target.checked)}
+                        className="w-4 h-4 rounded bg-white/10 border-white/30 text-zinc-950 focus:ring-0 cursor-pointer"
+                      />
+                      <span className="text-white/90 font-medium">Keep me signed in</span>
+                    </label>
+
+                    <Link
+                      href="/forgot-password"
+                      className="text-white/90 hover:text-white transition-colors font-medium hover:underline"
+                    >
+                      Forgot password?
+                    </Link>
+                  </div>
+
+                  {/* Submit CTA Button */}
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="w-full h-12 mt-2 bg-white hover:bg-white/95 active:scale-[0.99] text-zinc-950 font-bold text-xs uppercase tracking-wider rounded-full shadow-[0_4px_20px_rgba(255,255,255,0.2)] hover:shadow-[0_6px_25px_rgba(255,255,255,0.35)] transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {loading ? (
+                      <><Loader2 className="w-4 h-4 animate-spin text-zinc-950" /> Signing in...</>
+                    ) : (
+                      <>Sign In <ArrowRight className="w-4 h-4" /></>
+                    )}
+                  </button>
+
                   <button
                     type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-white/70 hover:text-white transition-colors"
+                    disabled={loading}
+                    onClick={() => {
+                      setAuthBannerError('');
+                      setOtpStep('email');
+                      setOtpCode('');
+                      setLoginMode('otp');
+                    }}
+                    className="w-full h-11 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/20 flex items-center justify-center gap-2 transition-all shadow-sm active:scale-[0.98] text-xs font-semibold text-white cursor-pointer disabled:opacity-50"
                   >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    <Mail className="w-4 h-4 text-white/85" />
+                    <span>Sign in with email code</span>
                   </button>
-                </div>
-              </div>
+                </>
+              ) : (
+                <>
+                  {otpStep === 'code' && (
+                    <div className="space-y-4">
+                      {/* Compact Recipient Chip with inline Change */}
+                      <div className="flex items-center justify-between gap-2.5 pl-3.5 pr-1.5 py-1.5 rounded-full bg-white/[0.10] border border-white/20">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Mail className="w-3.5 h-3.5 text-white/70 flex-shrink-0" />
+                          <span className="text-xs font-medium text-white truncate">
+                            {email}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() => {
+                            setOtpStep('email');
+                            setOtpCode('');
+                            setAuthBannerError('');
+                          }}
+                          className="flex-shrink-0 px-3 py-1 rounded-full bg-white/[0.14] hover:bg-white/[0.24] text-[11px] font-semibold text-white transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          Change
+                        </button>
+                      </div>
 
-              {/* Keep me signed in & Forgot Password */}
-              <div className="flex items-center justify-between text-xs pt-0.5">
-                <label className="flex items-center gap-2 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={keepSignedIn}
-                    onChange={(e) => setKeepSignedIn(e.target.checked)}
-                    className="w-4 h-4 rounded bg-white/10 border-white/30 text-zinc-950 focus:ring-0 cursor-pointer"
-                  />
-                  <span className="text-white/90 font-medium">Keep me signed in</span>
-                </label>
+                      {/* 6 Modular Frosted-Glass Digit Boxes */}
+                      <div className="space-y-2">
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-white/90">
+                          VERIFICATION CODE
+                        </label>
+                        <div
+                          role="group"
+                          aria-label="6-digit sign-in code"
+                          className="grid grid-cols-6 gap-2 sm:gap-2.5"
+                        >
+                          {Array.from({ length: 6 }, (_, idx) => {
+                            const digit = otpCode[idx] ?? '';
+                            return (
+                              <input
+                                key={idx}
+                                ref={(el) => {
+                                  otpInputRefs.current[idx] = el;
+                                }}
+                                type="text"
+                                aria-label={`Digit ${idx + 1} of 6`}
+                                inputMode="numeric"
+                                autoComplete={idx === 0 ? 'one-time-code' : 'off'}
+                                autoFocus={idx === 0}
+                                style={{ colorScheme: 'dark' }}
+                                className={`w-full h-12 rounded-xl text-center font-geist tabular-nums text-lg font-semibold text-white backdrop-blur-sm border focus:outline-none focus:bg-white/[0.20] focus:border-white/75 focus:ring-2 focus:ring-white/25 transition-all shadow-[inset_0_1px_2px_rgba(0,0,0,0.16)] [color-scheme:dark] ${
+                                  digit
+                                    ? 'bg-white/[0.16] border-white/45'
+                                    : 'bg-white/[0.10] hover:bg-white/[0.14] border-white/25'
+                                }`}
+                                value={digit}
+                                onChange={(e) => handleOtpDigitChange(idx, e.target.value)}
+                                onKeyDown={(e) => handleOtpKeyDown(idx, e)}
+                                onPaste={(e) => handleOtpPaste(idx, e)}
+                              />
+                            );
+                          })}
+                        </div>
+                        <p className="text-xs text-white/70 font-normal text-center pt-0.5 leading-snug">
+                          Expires in 10 min · Wait a minute if not received.
+                        </p>
+                      </div>
+                    </div>
+                  )}
 
-                <Link
-                  href="/forgot-password"
-                  className="text-white/90 hover:text-white transition-colors font-medium hover:underline"
-                >
-                  Forgot password?
-                </Link>
-              </div>
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="w-full h-12 mt-1 bg-white hover:bg-white/95 active:scale-[0.99] text-zinc-950 font-bold text-xs uppercase tracking-wider rounded-full shadow-[0_4px_20px_rgba(255,255,255,0.2)] hover:shadow-[0_6px_25px_rgba(255,255,255,0.35)] transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {loading ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin text-zinc-950" />
+                        {otpStep === 'email' ? 'Sending code...' : 'Verifying...'}
+                      </>
+                    ) : otpStep === 'email' ? (
+                      'Send 6-digit code'
+                    ) : (
+                      'Verify & Sign In'
+                    )}
+                  </button>
 
-              {/* Submit CTA Button */}
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full h-12 mt-2 bg-white hover:bg-white/95 active:scale-[0.99] text-zinc-950 font-bold text-xs uppercase tracking-wider rounded-full shadow-[0_4px_20px_rgba(255,255,255,0.2)] hover:shadow-[0_6px_25px_rgba(255,255,255,0.35)] transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {loading ? (
-                  <><Loader2 className="w-4 h-4 animate-spin text-zinc-950" /> Signing in...</>
-                ) : (
-                  <>Sign In <ArrowRight className="w-4 h-4" /></>
-                )}
-              </button>
+                  {/* Balanced 2-sided footer actions */}
+                  <div className="flex items-center justify-between text-xs px-1 pt-1.5 pb-1">
+                    {otpStep === 'code' ? (
+                      <button
+                        type="button"
+                        disabled={loading || otpCooldown > 0}
+                        onClick={requestEmailOtpCode}
+                        className="inline-flex items-center gap-1.5 text-white/90 hover:text-white font-medium hover:underline disabled:text-white/60 disabled:no-underline cursor-pointer disabled:cursor-default tabular-nums"
+                      >
+                        {otpCooldown > 0 ? (
+                          <>
+                            <Clock className="w-3.5 h-3.5 text-white/55" />
+                            <span>Resend in {otpCooldown}s</span>
+                          </>
+                        ) : (
+                          <span>Resend code</span>
+                        )}
+                      </button>
+                    ) : (
+                      <span className="text-xs font-normal text-white/70">
+                        Existing WITHUS accounts only
+                      </span>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => {
+                        setAuthBannerError('');
+                        setOtpCode('');
+                        setOtpStep('email');
+                        setLoginMode('password');
+                      }}
+                      className="text-xs text-white/90 hover:text-white font-medium hover:underline cursor-pointer disabled:opacity-50"
+                    >
+                      Use password
+                    </button>
+                  </div>
+                </>
+              )}
 
               {/* Social OAuth & Company SSO */}
-              <div className="flex items-center my-4">
+              <div className={`flex items-center ${loginMode === 'otp' ? 'my-5' : 'my-4'}`}>
                 <div className="flex-1 border-t border-white/20" />
                 <span className="px-3 text-[10px] font-bold tracking-[0.15em] text-white/60 uppercase shrink-0 select-none">
                   OR CONTINUE WITH
