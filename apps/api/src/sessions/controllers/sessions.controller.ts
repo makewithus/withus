@@ -176,41 +176,27 @@ export class SessionsController {
     return { plaintext };
   }
 
-  /**
-   * POST /organizations/:orgId/sessions/:sessionId/otp
-   *
-   * Fetches the latest OTP from the grantor's Gmail inbox.
-   *
-   * Security model:
-   *  - Session must be ACTIVE and not expired.
-   *  - Requesting user must be the designated grantee.
-   *  - OTP is extracted on the backend — extension never receives email body.
-   *  - Audit event is emitted on every successful OTP fetch.
-   *
-   * OTP Boundary Rule:
-   *  - Returns only { otp: string }.
-   *  - Never returns email body, subject, sender, or Gmail metadata.
-   */
-  @Post(':sessionId/otp')
-  @ApiOperation({
-    summary: 'Fetch OTP from grantor Gmail for an active delegated session',
-  })
-  @Throttle({ default: { limit: 10, ttl: 60000 } })
-  async fetchOtp(
-    @Param('orgId') orgId: string,
-    @Param('sessionId') sessionId: string,
-    @Request() req: RequestWithUser,
-    @Body() body: { platform?: string; loginStartTime?: number },
-  ) {
-    // ── OTP Plan Gate ──
-    // FREE plans cannot use OTP. PRO and BUSINESS can.
-    // This check runs BEFORE session validation, Gmail access, or any OTP extraction.
-    // GmailOtpService and GmailAdapter are NOT modified.
-    if (this.entitlementService) {
-      await this.entitlementService.assertCanUseOtp(orgId);
-    }
-
-    // ── Validate session ─────────────────────────────────────────────────────
+  private async validateOtpSessionContext(
+    orgId: string,
+    sessionId: string,
+    userId: string,
+  ): Promise<
+    | { error: string }
+    | {
+        session: {
+          id: string;
+          organizationId: string;
+          granteeId: string;
+          grantorId: string;
+          status: string;
+          expiresAt: Date | string;
+          scope: string;
+          resourceId: string;
+          integrationProvider: string | null;
+        };
+        memberRole?: string;
+      }
+  > {
     const session = await this.prisma.delegatedSession.findUnique({
       where: { id: sessionId },
       include: { grantor: { select: { id: true } } },
@@ -219,7 +205,7 @@ export class SessionsController {
     if (!session || session.organizationId !== orgId) {
       return { error: 'Session not found.' };
     }
-    if (session.granteeId !== req.user.id) {
+    if (session.granteeId !== userId) {
       return { error: 'You are not the grantee of this session.' };
     }
     if (session.status !== 'ACTIVE') {
@@ -231,13 +217,64 @@ export class SessionsController {
     // Security (F-003): a removed member must not keep using an old delegated session.
     const membership = await this.prisma.organizationMember.findUnique({
       where: {
-        organizationId_userId: { organizationId: orgId, userId: req.user.id },
+        organizationId_userId: { organizationId: orgId, userId },
       },
-      select: { removedAt: true },
+      select: { role: true, removedAt: true },
     });
     if (!membership || membership.removedAt !== null) {
       return { error: 'You are no longer a member of this organization.' };
     }
+
+    return { session, memberRole: membership.role };
+  }
+
+  /**
+   * POST /organizations/:orgId/sessions/:sessionId/otp
+   *
+   * Fetches the latest OTP from the grantor's Gmail inbox.
+   * When the organization's Owner has enabled `otpApprovalRequired`, non-owner
+   * teammates wait for explicit Owner approval before Gmail OTP extraction runs.
+   *
+   * Security model:
+   *  - Session must be ACTIVE and not expired.
+   *  - Requesting user must be the designated grantee.
+   *  - OTP is extracted on the backend — extension never receives email body.
+   *  - Audit event is emitted on every successful OTP fetch.
+   *
+   * OTP Boundary Rule:
+   *  - Returns only { otp: string } (or pending/rejected approval status when gated).
+   *  - Never returns email body, subject, sender, or Gmail metadata.
+   */
+  @Post(':sessionId/otp')
+  @ApiOperation({
+    summary: 'Fetch OTP from grantor Gmail for an active delegated session',
+  })
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  async fetchOtp(
+    @Param('orgId') orgId: string,
+    @Param('sessionId') sessionId: string,
+    @Request() req: RequestWithUser,
+    @Body()
+    body: { platform?: string; loginStartTime?: number; approvalId?: string },
+  ) {
+    // ── OTP Plan Gate ──
+    // FREE plans cannot use OTP. PRO and BUSINESS can.
+    // This check runs BEFORE session validation, Gmail access, or any OTP extraction.
+    // GmailOtpService and GmailAdapter are NOT modified.
+    if (this.entitlementService) {
+      await this.entitlementService.assertCanUseOtp(orgId);
+    }
+
+    // ── Validate session & membership ───────────────────────────────────────
+    const ctx = await this.validateOtpSessionContext(
+      orgId,
+      sessionId,
+      req.user.id,
+    );
+    if ('error' in ctx) {
+      return { error: ctx.error };
+    }
+    const { session, memberRole } = ctx;
 
     // ── Resolve platform from trusted session data — the request body cannot override it ──
     // Plain vault sessions have no integrationProvider; their platform is the vault's platformId.
@@ -267,7 +304,7 @@ export class SessionsController {
       );
     }
     const platform = trustedPlatform ?? body?.platform ?? null;
-    const loginStartTime = body?.loginStartTime ?? Date.now() - 30_000;
+    let effectiveLoginStartTime = body?.loginStartTime ?? Date.now() - 30_000;
 
     // ── Get a valid access token for the GRANTOR's Gmail ──────────────────
     let accessToken: string;
@@ -284,18 +321,86 @@ export class SessionsController {
       );
     }
 
+    // ── Optional Owner Approval Gate (when organization toggle is enabled) ───
+    const orgSetting =
+      typeof this.prisma.organization?.findUnique === 'function'
+        ? await this.prisma.organization.findUnique({
+            where: { id: orgId },
+            select: { otpApprovalRequired: true },
+          })
+        : null;
+    const requiresOwnerApproval =
+      Boolean(orgSetting?.otpApprovalRequired) &&
+      session.grantorId !== req.user.id &&
+      memberRole !== 'OWNER' &&
+      typeof this.approvalsService?.findOrCreateOtpApproval === 'function' &&
+      typeof this.approvalsService?.checkOtpApprovalStatus === 'function';
+
+    let consumedApprovalId: string | undefined;
+    if (requiresOwnerApproval) {
+      if (body?.approvalId) {
+        const approvalStatus =
+          await this.approvalsService.checkOtpApprovalStatus(
+            orgId,
+            sessionId,
+            req.user.id,
+            body.approvalId,
+          );
+        if (approvalStatus.status !== 'APPROVED') {
+          return {
+            otp: null,
+            status: approvalStatus.status,
+            approvalId: approvalStatus.approvalId,
+            ...(approvalStatus.reason !== undefined
+              ? { reason: approvalStatus.reason }
+              : {}),
+          };
+        }
+        consumedApprovalId = approvalStatus.approvalId;
+        if (typeof approvalStatus.loginStartTime === 'number') {
+          effectiveLoginStartTime = approvalStatus.loginStartTime;
+        }
+      } else {
+        const approval = await this.approvalsService.findOrCreateOtpApproval({
+          organizationId: orgId,
+          requesterId: req.user.id,
+          sessionId,
+          scope: session.scope,
+          resourceId: session.resourceId,
+          integrationProvider: session.integrationProvider,
+          platform: platform ?? 'UNKNOWN',
+          loginStartTime: effectiveLoginStartTime,
+        });
+        if (approval.state !== 'APPROVED') {
+          return {
+            otp: null,
+            status: 'PENDING_APPROVAL' as const,
+            approvalId: approval.approvalId,
+          };
+        }
+        consumedApprovalId = approval.approvalId;
+        if (typeof approval.loginStartTime === 'number') {
+          effectiveLoginStartTime = approval.loginStartTime;
+        }
+      }
+    }
+
     // ── Extract OTP — extension never sees email content ──────────────────
     let otp: string | null;
     try {
       otp = await this.gmailOtpService.fetchLatestOtp(
         accessToken,
         platform,
-        loginStartTime,
+        effectiveLoginStartTime,
       );
     } catch (err: any) {
       throw new ServiceUnavailableException(
         err?.message ?? 'Failed to extract OTP from Gmail.',
       );
+    }
+
+    if (consumedApprovalId && otp) {
+      await this.approvalsService.consumeOtpApproval(consumedApprovalId);
     }
 
     // ── Audit log ────────────────────────────────────────────────────────────
@@ -308,11 +413,51 @@ export class SessionsController {
       metadata: {
         platform: platform ?? 'UNKNOWN',
         grantorId: session.grantorId,
+        ...(consumedApprovalId ? { approvalId: consumedApprovalId } : {}),
       },
     });
 
-    // OTP Boundary Rule: return only the code string, nothing else.
-    return { otp };
+    // OTP Boundary Rule: return only the code string (plus status if gated), nothing else.
+    return consumedApprovalId
+      ? { otp, status: 'APPROVED' as const, approvalId: consumedApprovalId }
+      : { otp };
+  }
+
+  /**
+   * GET /organizations/:orgId/sessions/:sessionId/otp-approval/:approvalId
+   *
+   * Lightweight status poll used by the extension while waiting for Owner OTP approval.
+   */
+  @Get(':sessionId/otp-approval/:approvalId')
+  @ApiOperation({
+    summary: 'Check status of a pending OTP extraction approval',
+  })
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  async getOtpApprovalStatus(
+    @Param('orgId') orgId: string,
+    @Param('sessionId') sessionId: string,
+    @Param('approvalId') approvalId: string,
+    @Request() req: RequestWithUser,
+  ) {
+    if (this.entitlementService) {
+      await this.entitlementService.assertCanUseOtp(orgId);
+    }
+
+    const ctx = await this.validateOtpSessionContext(
+      orgId,
+      sessionId,
+      req.user.id,
+    );
+    if ('error' in ctx) {
+      return { status: 'SESSION_INVALID', error: ctx.error };
+    }
+
+    return this.approvalsService.checkOtpApprovalStatus(
+      orgId,
+      sessionId,
+      req.user.id,
+      approvalId,
+    );
   }
 
   /**

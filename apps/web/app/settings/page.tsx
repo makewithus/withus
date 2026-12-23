@@ -1,13 +1,16 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import Link from 'next/link';
 import { DashboardShell } from '../../components/layout/DashboardShell';
 import { useAuth } from '../../lib/auth/AuthContext';
 import { useUpdateOrganization, useOrganization } from '../../hooks/useOrganization';
 import { useUpdateProfile, useChangePassword, useProfile } from '../../hooks/useProfile';
 import { useToast } from '../../components/common/Toast';
-import { Loader2, Building2, User, Lock, Eye, EyeOff, GitBranch } from 'lucide-react';
+import { Loader2, Building2, User, Lock, Eye, EyeOff, GitBranch, Sparkles, ArrowRight } from 'lucide-react';
 import { hasPermission } from '../../lib/auth/permissions';
+// import { EnterpriseSsoCard } from '../../components/settings/EnterpriseSsoCard';
+import { OtpApprovalToggle } from '../../components/settings/OtpApprovalToggle';
 
 export default function SettingsPage() {
   const { organization, refreshContext } = useAuth();
@@ -266,6 +269,11 @@ export default function SettingsPage() {
                     className="w-full px-3.5 py-2 rounded-lg text-xs bg-[#F5F5F7]/60 dark:bg-[#2C2C2E]/40 border border-[#E5E5EA] dark:border-[#38383A] text-[#86868B] dark:text-[#8E8E93] font-mono cursor-not-allowed"
                   />
                 </div>
+                {orgId && (
+                  <div className="pt-1">
+                    <OtpApprovalToggle orgId={orgId} variant="card-row" />
+                  </div>
+                )}
                 <div className="flex justify-start">
                   <button
                     type="submit"
@@ -310,6 +318,19 @@ export default function SettingsPage() {
                       'Not configured (set by Owner)'
                     }
                     className="w-full px-3.5 py-2 rounded-lg text-xs bg-[#F5F5F7]/60 dark:bg-[#2C2C2E]/40 border border-[#E5E5EA] dark:border-[#38383A] text-[#86868B] dark:text-[#8E8E93] cursor-not-allowed font-mono"
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>OTP Extraction Policy</label>
+                  <input
+                    type="text"
+                    readOnly
+                    value={
+                      (orgDetail?.otpApprovalRequired ?? organization?.otpApprovalRequired)
+                        ? 'Owner approval required before reading OTPs'
+                        : 'Automatic (silent extension extraction)'
+                    }
+                    className="w-full px-3.5 py-2 rounded-lg text-xs bg-[#F5F5F7]/60 dark:bg-[#2C2C2E]/40 border border-[#E5E5EA] dark:border-[#38383A] text-[#86868B] dark:text-[#8E8E93] cursor-not-allowed"
                   />
                 </div>
               </div>
@@ -384,6 +405,37 @@ export default function SettingsPage() {
             </div>
           </div>
         </div>
+
+        {/* ── Enterprise SSO (Owner Only) — Temporarily disabled (no Okta/Enterprise SSO for now) ──
+        {canUpdateOrg && orgId && <EnterpriseSsoCard orgId={orgId} />}
+        */}
+
+        {/* ── AI Assistants (Remote MCP) ── */}
+        {orgId && (
+          <div className={sectionClass}>
+            <div className={headerClass}>
+              <Sparkles className="w-4 h-4 text-[#0071E3]" />
+              <span>AI Assistants (Remote MCP)</span>
+            </div>
+            <div className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1 max-w-xl">
+                <p className="text-xs font-semibold text-[#1D1D1F] dark:text-white">
+                  Connect ChatGPT, Claude, or Cursor with OAuth 2.1
+                </p>
+                <p className="text-xs text-[#636366] dark:text-[#AEAEB2] leading-relaxed">
+                  Let authorized AI assistants invite members, share scoped access, revoke sessions, and check permissions inside this workspace — without ever exposing raw passwords or keys.
+                </p>
+              </div>
+              <Link
+                href="/settings/mcp"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-medium transition-colors shadow-sm whitespace-nowrap"
+              >
+                <span>Open MCP Settings</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
+          </div>
+        )}
 
       </div>
     </DashboardShell>

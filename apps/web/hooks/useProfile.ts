@@ -1,4 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import type { UpdateOnboardingDto } from '@repo/types';
 import { usersApi } from '../lib/api/users';
 
 export const userKeys = {
@@ -28,5 +29,16 @@ export function useChangePassword() {
   return useMutation({
     mutationFn: (data: { currentPassword: string; newPassword: string }) =>
       usersApi.changePassword(data),
+  });
+}
+
+export function useUpdateOnboardingState() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: UpdateOnboardingDto) =>
+      usersApi.updateOnboardingState(data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: userKeys.profile() });
+    },
   });
 }

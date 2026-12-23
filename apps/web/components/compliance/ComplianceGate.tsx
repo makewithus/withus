@@ -81,6 +81,7 @@ export default function ComplianceGate() {
     const overage = status.activeUserCount - status.userLimit;
     return (
       <div
+        data-compliance-gate="blocking"
         className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-zinc-900/80 dark:bg-black/85 backdrop-blur-sm"
         aria-modal="true"
         role="dialog"
@@ -194,6 +195,9 @@ export default function ComplianceGate() {
       setStatus((prev: ComplianceStatusResponse | null) =>
         prev ? { ...prev, complianceState: "COMPLIANT" as const, selectedPlatforms: selected } : null
       );
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("withus:compliance-updated"));
+      }
     } catch (e: any) {
       setError(e?.response?.data?.message ?? "Something went wrong. Please try again.");
     } finally {
@@ -202,7 +206,7 @@ export default function ComplianceGate() {
   };
 
   return (
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-zinc-900/80 dark:bg-black/85 backdrop-blur-sm cursor-default">
+    <div data-compliance-gate="blocking" className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-zinc-900/80 dark:bg-black/85 backdrop-blur-sm cursor-default">
       <div className="relative w-full max-w-lg bg-white dark:bg-zinc-950 rounded-2xl shadow-2xl border border-slate-200 dark:border-zinc-800 p-6 sm:p-7 flex flex-col animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
         <div className="mb-5">

@@ -4,20 +4,40 @@ import {
   BadRequestException,
   Logger,
 } from '@nestjs/common';
+import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { UsersService } from '../users/users.service';
 import { TokenService } from './token.service';
 import { HashService } from '@repo/security';
 import { PrismaService } from '../prisma/prisma.service';
-import { RegisterDto, LoginDto } from '@repo/types';
+import { RegisterDto, LoginDto, AuthProvidersAvailability } from '@repo/types';
 import { MailerService } from '../notifications/mailer.service';
 import * as crypto from 'crypto';
 import { randomUUID } from 'crypto';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { ConfigService } from '@nestjs/config';
+import type { Prisma } from '@prisma/client';
 import {
   OrganizationCreatedEvent,
   InvitationAcceptedEvent,
 } from '../organizations/organizations.events';
+
+const EMAIL_OTP_TTL_MS = 10 * 60 * 1000;
+const EMAIL_OTP_COOLDOWN_MS = 60 * 1000;
+const EMAIL_OTP_HOUR_MS = 60 * 60 * 1000;
+const EMAIL_OTP_MAX_PER_HOUR = 5;
+const EMAIL_OTP_MAX_ATTEMPTS = 5;
+const EMAIL_OTP_KIND = 'EMAIL_OTP';
+const EMAIL_OTP_GENERIC_MSG =
+  'If that email is registered, we sent a 6-digit sign-in code.';
+
+// Prisma's insensitive `equals` compiles to ILIKE, where `_` and `%` in an email are wildcards.
+const escapeLike = (s: string) => s.replace(/[\\%_]/g, '\\$&');
+
+const ENTERPRISE_USER_LIMITS: Record<string, number> = {
+  FREE: 2,
+  PRO: 5,
+  BUSINESS: 15,
+};
 
 @Injectable()
 export class AuthService {
@@ -536,6 +556,313 @@ export class AuthService {
 </html>`;
   }
 
+  private emailOtpTokenHash(email: string): string {
+    return crypto
+      .createHash('sha256')
+      .update(`${EMAIL_OTP_KIND}:${email}`)
+      .digest('hex');
+  }
+
+  private hashEmailOtpCode(email: string, code: string): string {
+    const secret =
+      this.config.get<string>('EMAIL_OTP_SECRET') ||
+      this.config.get<string>('VAULT_ENCRYPTION_KEY');
+    if (!secret) {
+      throw new Error(
+        'EMAIL_OTP_SECRET or VAULT_ENCRYPTION_KEY must be configured.',
+      );
+    }
+    return crypto
+      .createHmac('sha256', secret)
+      .update(`${EMAIL_OTP_KIND}:${email}:${code}`)
+      .digest('hex');
+  }
+
+  private buildEmailOtpHtml(code: string): string {
+    return `
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8" /><title>Your WITHUS sign-in code</title></head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f8fafc; margin: 0; padding: 40px 0;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="max-width: 480px; margin: 0 auto;">
+    <tr>
+      <td style="background: #ffffff; border-radius: 12px; padding: 40px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+        <div style="text-align: center; margin-bottom: 28px;">
+          <div style="display: inline-flex; background: #0f172a; color: white; padding: 8px 16px; border-radius: 8px; font-size: 14px; font-weight: 600;">🔐 WITHUS</div>
+        </div>
+        <h1 style="font-size: 20px; font-weight: 700; color: #0f172a; margin: 0 0 8px 0; text-align: center;">Your sign-in code</h1>
+        <p style="font-size: 14px; color: #64748b; margin: 0 0 24px 0; text-align: center; line-height: 1.6;">
+          Enter this one-time code to sign in to your WITHUS account. It expires in <strong>10 minutes</strong>.
+        </p>
+        <div style="text-align: center; margin-bottom: 24px;">
+          <div style="display: inline-block; background: #f1f5f9; border: 1px solid #e2e8f0; color: #0f172a; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 28px; font-weight: 700; letter-spacing: 8px; padding: 14px 24px; border-radius: 10px;">${code}</div>
+        </div>
+        <p style="font-size: 12px; color: #94a3b8; text-align: center; margin: 0; line-height: 1.6;">
+          If you didn't request this code, you can safely ignore this email.<br/>
+          Never share this code with anyone.
+        </p>
+        <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 24px 0;" />
+        <p style="font-size: 11px; color: #cbd5e1; text-align: center; margin: 0;">WITHUS — Secure Delegated Access Platform</p>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+  }
+
+  /**
+   * Requests a passwordless 6-digit email sign-in code for an existing active user.
+   * Reuses SsoFlowChallenge (no DB migration), stores only HMAC hash, enforces
+   * 60s resend cooldown + 5/hour cap, and always returns a generic response.
+   */
+  async requestEmailOtp(rawEmail: string, ipAddress?: string) {
+    const email = rawEmail.trim().toLowerCase();
+    const user = await this.prisma.user.findFirst({
+      where: { email: { equals: escapeLike(email), mode: 'insensitive' } },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    if (user && user.isActive && !user.deletedAt) {
+      const now = Date.now();
+      const tokenHash = this.emailOtpTokenHash(email);
+      const existing = await this.prisma.ssoFlowChallenge.findUnique({
+        where: { tokenHash },
+      });
+      const prev = (existing?.payload as Record<string, unknown> | null) ?? {};
+      const lastSentAt = Number(prev.lastSentAt ?? 0);
+      const prevWindowStart = Number(prev.windowStart ?? 0);
+      const prevSentCount = Number(prev.sentCountHour ?? 0);
+
+      const inSameWindow =
+        prevWindowStart > 0 && now - prevWindowStart < EMAIL_OTP_HOUR_MS;
+      const underCooldown =
+        lastSentAt > 0 && now - lastSentAt < EMAIL_OTP_COOLDOWN_MS;
+      const overHourlyCap =
+        inSameWindow && prevSentCount >= EMAIL_OTP_MAX_PER_HOUR;
+
+      if (!underCooldown && !overHourlyCap) {
+        const code = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
+        const payload = {
+          codeHash: this.hashEmailOtpCode(email, code),
+          attempts: 0,
+          maxAttempts: EMAIL_OTP_MAX_ATTEMPTS,
+          lastSentAt: now,
+          windowStart: inSameWindow ? prevWindowStart : now,
+          sentCountHour: inSameWindow ? prevSentCount + 1 : 1,
+          ipAddress: ipAddress ?? null,
+        };
+
+        await this.prisma.ssoFlowChallenge.upsert({
+          where: { tokenHash },
+          create: {
+            kind: EMAIL_OTP_KIND,
+            tokenHash,
+            payload,
+            expiresAt: new Date(now + EMAIL_OTP_TTL_MS),
+            consumedAt: null,
+          },
+          update: {
+            kind: EMAIL_OTP_KIND,
+            payload,
+            expiresAt: new Date(now + EMAIL_OTP_TTL_MS),
+            consumedAt: null,
+          },
+        });
+
+        // Not awaited: mail latency would reveal which emails are registered. send() never rejects.
+        void this.mailer.send({
+          to: user.email,
+          subject: 'Your WITHUS sign-in code',
+          html: this.buildEmailOtpHtml(code),
+          text: `Your WITHUS sign-in code is: ${code}\n\nIt expires in 10 minutes. Never share this code with anyone.`,
+        });
+
+        this.logger.log(`Email OTP requested for user ${user.id}`);
+      }
+    }
+
+    return {
+      success: true,
+      message: EMAIL_OTP_GENERIC_MSG,
+      cooldownSeconds: 60,
+    };
+  }
+
+  /**
+   * Verifies a 6-digit email sign-in code with constant-time hash comparison,
+   * 5-attempt lockout, and atomic single-use consumption, then issues the same
+   * session tokens/cookies and displacement rules as password login().
+   */
+  async verifyEmailOtp(
+    rawEmail: string,
+    rawCode: string,
+    ipAddress?: string,
+    userAgent?: string,
+    isExtension: boolean = false,
+  ) {
+    const email = rawEmail.trim().toLowerCase();
+    const code = rawCode.trim();
+    const invalidMsg =
+      'Invalid or expired sign-in code. Please request a new one.';
+    const now = new Date();
+    const tokenHash = this.emailOtpTokenHash(email);
+
+    const challenge = await this.prisma.ssoFlowChallenge.findUnique({
+      where: { tokenHash },
+    });
+
+    if (
+      !challenge ||
+      challenge.kind !== EMAIL_OTP_KIND ||
+      challenge.consumedAt ||
+      challenge.expiresAt <= now
+    ) {
+      throw new UnauthorizedException(invalidMsg);
+    }
+
+    const payload = (challenge.payload as Record<string, unknown> | null) ?? {};
+    const storedHash =
+      typeof payload.codeHash === 'string' ? payload.codeHash : '';
+    const attempts = Number(payload.attempts ?? 0);
+    const maxAttempts = Number(payload.maxAttempts ?? EMAIL_OTP_MAX_ATTEMPTS);
+
+    if (!storedHash || attempts >= maxAttempts) {
+      throw new UnauthorizedException(invalidMsg);
+    }
+
+    // Claim the attempt before comparing, so parallel guesses can't share one.
+    const reserved = {
+      ...payload,
+      attempts: attempts + 1,
+    } as Prisma.InputJsonObject;
+    const claimed = await this.prisma.ssoFlowChallenge.updateMany({
+      where: {
+        id: challenge.id,
+        consumedAt: null,
+        payload: { equals: challenge.payload as Prisma.InputJsonObject },
+      },
+      data: { payload: reserved },
+    });
+    if (claimed.count !== 1) {
+      throw new UnauthorizedException(invalidMsg);
+    }
+
+    const candidateHash = this.hashEmailOtpCode(email, code);
+    const storedBuf = Buffer.from(storedHash, 'utf8');
+    const candidateBuf = Buffer.from(candidateHash, 'utf8');
+    const matches =
+      storedBuf.length === candidateBuf.length &&
+      crypto.timingSafeEqual(storedBuf, candidateBuf);
+
+    if (!matches) {
+      if (attempts + 1 >= maxAttempts) {
+        // A resend reuses this row; the payload match keeps us from consuming the new code.
+        await this.prisma.ssoFlowChallenge.updateMany({
+          where: {
+            id: challenge.id,
+            consumedAt: null,
+            payload: { equals: reserved },
+          },
+          data: { consumedAt: now },
+        });
+      }
+      throw new UnauthorizedException(invalidMsg);
+    }
+
+    const consumed = await this.prisma.ssoFlowChallenge.updateMany({
+      where: {
+        id: challenge.id,
+        consumedAt: null,
+        expiresAt: { gt: now },
+        payload: { equals: reserved },
+      },
+      data: { consumedAt: now },
+    });
+    if (consumed.count !== 1) {
+      throw new UnauthorizedException(invalidMsg);
+    }
+
+    const user = await this.prisma.user.findFirst({
+      where: { email: { equals: escapeLike(email), mode: 'insensitive' } },
+      orderBy: { createdAt: 'asc' },
+    });
+    if (!user || !user.isActive || user.deletedAt) {
+      throw new UnauthorizedException(invalidMsg);
+    }
+
+    const { refreshToken, rawToken } = this.generateRefreshToken();
+    const newLoginFamilyId = randomUUID();
+    const clientFilter = isExtension
+      ? { deviceInfo: { path: ['client'], equals: 'extension' } }
+      : { NOT: { deviceInfo: { path: ['client'], equals: 'extension' } } };
+
+    await this.prisma.refreshToken.updateMany({
+      where: {
+        userId: user.id,
+        isRevoked: false,
+        expiresAt: { gt: new Date() },
+        ...clientFilter,
+      },
+      data: {
+        isRevoked: true,
+        revokedAt: new Date(),
+        replacedByTokenId: 'SESSION_DISPLACED',
+      },
+    });
+
+    await this.prisma.refreshToken.create({
+      data: {
+        userId: user.id,
+        tokenHash: refreshToken.hash,
+        familyId: newLoginFamilyId,
+        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+        ipAddress,
+        userAgent,
+        deviceInfo: { client: isExtension ? 'extension' : 'web' },
+      },
+    });
+
+    const accessToken = this.tokenService.generateAccessToken(
+      user.id,
+      user.email,
+      newLoginFamilyId,
+    );
+    const firstMembership = await this.resolveDefaultMembership(user.id);
+
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: {
+        lastLoginAt: new Date(),
+        emailVerifiedAt: user.emailVerifiedAt || new Date(),
+      },
+    });
+
+    if (firstMembership?.organizationId) {
+      this.eventEmitter.emit('audit.log', {
+        organizationId: firstMembership.organizationId,
+        action: 'user.login',
+        actorId: user.id,
+        resourceType: 'USER',
+        resourceId: user.id,
+        metadata: { ipAddress, userAgent, method: 'email_otp' },
+      });
+    }
+
+    return {
+      accessToken,
+      refreshToken: rawToken,
+      user: {
+        id: user.id,
+        email: user.email,
+        fullName: user.fullName,
+        isSuperAdmin: user.isSuperAdmin ?? false,
+      },
+      organization: firstMembership
+        ? { ...firstMembership.organization, role: firstMembership.role }
+        : null,
+    };
+  }
+
   /**
    * Checks if the current access token session has been displaced by a new login.
    *
@@ -649,6 +976,14 @@ export class AuthService {
   static parseGoogleState(
     state?: string,
   ): { redirect: string; csrf: string } | null {
+    const parsed = AuthService.parseOAuthState(state);
+    return parsed ? { csrf: parsed.csrf, redirect: parsed.redirect } : null;
+  }
+
+  /** Decodes OAuth `state` (also preserves optional `client` e.g. 'mobile'). */
+  static parseOAuthState(
+    state?: string,
+  ): { redirect: string; csrf: string; client?: string } | null {
     if (!state) return null;
     try {
       const decoded = JSON.parse(
@@ -658,21 +993,46 @@ export class AuthService {
       return {
         csrf: decoded.csrf,
         redirect: AuthService.sanitizeRedirect(decoded.redirect),
+        ...(decoded.client === 'mobile' ? { client: 'mobile' } : {}),
       };
     } catch {
       return null;
     }
   }
 
-  private getGoogleOAuthConfig() {
+  resolveAppBaseUrl(): string {
     const isProd =
       this.config.get<string>('NODE_ENV') === 'production' ||
       process.env.NODE_ENV === 'production';
-    const appUrl =
+    const raw =
       this.config.get<string>('APP_URL') ||
       process.env.APP_URL ||
       (isProd ? 'https://withus.makewithus.in' : 'http://localhost:3000');
-    const defaultRedirect = `${appUrl.replace(/\/+$/, '')}/api/v1/auth/google/callback`;
+    return raw.replace(/\/+$/, '');
+  }
+
+  resolveSsoCallbackBaseUrl(): string {
+    const override =
+      this.config.get<string>('SSO_CALLBACK_BASE_URL') ||
+      process.env.SSO_CALLBACK_BASE_URL;
+    return (override || this.resolveAppBaseUrl()).replace(/\/+$/, '');
+  }
+
+  getAvailableProviders(): AuthProvidersAvailability {
+    const { clientId: gId, clientSecret: gSec } = this.getGoogleOAuthConfig();
+    const { clientId: msId, clientSecret: msSec } =
+      this.getMicrosoftOAuthConfig();
+    const { clientId: ghId, clientSecret: ghSec } = this.getGithubOAuthConfig();
+    return {
+      google: Boolean(gId && gSec),
+      microsoft: Boolean(msId && msSec),
+      github: Boolean(ghId && ghSec),
+      enterpriseSso: true,
+    };
+  }
+
+  private getGoogleOAuthConfig() {
+    const defaultRedirect = `${this.resolveAppBaseUrl()}/api/v1/auth/google/callback`;
 
     return {
       clientId: this.config.get<string>('GOOGLE_CLIENT_ID'),
@@ -680,6 +1040,149 @@ export class AuthService {
       redirectUri:
         this.config.get<string>('GOOGLE_AUTH_REDIRECT_URI') || defaultRedirect,
     };
+  }
+
+  private getMicrosoftOAuthConfig() {
+    const tenantId = (
+      this.config.get<string>('MICROSOFT_TENANT_ID') || 'common'
+    ).trim();
+    const defaultRedirect = `${this.resolveSsoCallbackBaseUrl()}/api/v1/auth/microsoft/callback`;
+    return {
+      clientId: this.config.get<string>('MICROSOFT_CLIENT_ID'),
+      clientSecret: this.config.get<string>('MICROSOFT_CLIENT_SECRET'),
+      tenantId: tenantId || 'common',
+      redirectUri:
+        this.config.get<string>('MICROSOFT_AUTH_REDIRECT_URI') ||
+        defaultRedirect,
+    };
+  }
+
+  private getGithubOAuthConfig() {
+    const defaultRedirect = `${this.resolveSsoCallbackBaseUrl()}/api/v1/auth/github/callback`;
+    return {
+      clientId: this.config.get<string>('GITHUB_OAUTH_CLIENT_ID'),
+      clientSecret: this.config.get<string>('GITHUB_OAUTH_CLIENT_SECRET'),
+      redirectUri:
+        this.config.get<string>('GITHUB_AUTH_REDIRECT_URI') || defaultRedirect,
+    };
+  }
+
+  /**
+   * Builds the Microsoft OAuth 2.0 authorization URL.
+   * Uses CSRF nonce both in state cookie and OIDC ID token `nonce`.
+   */
+  buildMicrosoftAuthUrl(
+    redirect?: string,
+    client?: string,
+  ): { url: string; csrf: string } {
+    const { clientId, clientSecret, tenantId, redirectUri } =
+      this.getMicrosoftOAuthConfig();
+    if (!clientId || !clientSecret) {
+      throw new GoogleOAuthError('microsoft_not_configured');
+    }
+
+    const csrf = crypto.randomBytes(32).toString('hex');
+    const state = Buffer.from(
+      JSON.stringify({
+        redirect: AuthService.sanitizeRedirect(redirect),
+        csrf,
+        ...(client === 'mobile' ? { client: 'mobile' } : {}),
+      }),
+    ).toString('base64url');
+
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      response_mode: 'query',
+      scope: 'openid email profile User.Read',
+      prompt: 'select_account',
+      nonce: csrf,
+      state,
+    });
+
+    return {
+      url: `https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/authorize?${params.toString()}`,
+      csrf,
+    };
+  }
+
+  async handleMicrosoftAuth(
+    code: string,
+    redirect: string,
+    expectedNonce: string,
+    ipAddress?: string,
+    userAgent?: string,
+  ) {
+    const profile = await this.fetchMicrosoftProfile(code, expectedNonce);
+    return this.completeExternalAuth(
+      {
+        provider: 'microsoft',
+        providerUserId: profile.sub,
+        email: profile.email,
+        emailVerified: profile.emailVerified,
+        fullName: profile.name,
+        extraProfile: profile.tenantId
+          ? { tenantId: profile.tenantId }
+          : undefined,
+      },
+      { redirect, ipAddress, userAgent },
+    );
+  }
+
+  /**
+   * Builds the GitHub OAuth authorization URL.
+   */
+  buildGithubAuthUrl(
+    redirect?: string,
+    client?: string,
+  ): { url: string; csrf: string } {
+    const { clientId, clientSecret, redirectUri } = this.getGithubOAuthConfig();
+    if (!clientId || !clientSecret) {
+      throw new GoogleOAuthError('github_not_configured');
+    }
+
+    const csrf = crypto.randomBytes(32).toString('hex');
+    const state = Buffer.from(
+      JSON.stringify({
+        redirect: AuthService.sanitizeRedirect(redirect),
+        csrf,
+        ...(client === 'mobile' ? { client: 'mobile' } : {}),
+      }),
+    ).toString('base64url');
+
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      scope: 'read:user user:email',
+      state,
+    });
+
+    return {
+      url: `https://github.com/login/oauth/authorize?${params.toString()}`,
+      csrf,
+    };
+  }
+
+  async handleGithubAuth(
+    code: string,
+    redirect: string,
+    ipAddress?: string,
+    userAgent?: string,
+  ) {
+    const profile = await this.fetchGithubProfile(code);
+    return this.completeExternalAuth(
+      {
+        provider: 'github',
+        providerUserId: profile.id,
+        email: profile.email,
+        emailVerified: profile.emailVerified,
+        fullName: profile.name,
+        picture: profile.avatarUrl,
+        extraProfile: profile.login ? { username: profile.login } : undefined,
+      },
+      { redirect, ipAddress, userAgent },
+    );
   }
 
   /**
@@ -772,29 +1275,82 @@ export class AuthService {
     ipAddress?: string,
     userAgent?: string,
   ) {
-    if (!profile.email) {
-      throw new GoogleOAuthError('google_failed');
+    return this.completeExternalAuth(
+      {
+        provider: 'google',
+        providerUserId: profile.sub,
+        email: profile.email ?? '',
+        emailVerified: profile.email_verified === true,
+        fullName: profile.name,
+        picture: profile.picture,
+      },
+      { redirect, ipAddress, userAgent },
+    );
+  }
+
+  /**
+   * Unified external identity completion across Google, Microsoft, GitHub, OIDC, and SAML 2.0.
+   * Enforces verified-email checks, Enterprise SSO domain matching + JIT provisioning/seat limits,
+   * invite acceptance, single active web session policy, and security audit logging.
+   */
+  async completeExternalAuth(
+    profile: ExternalAuthProfile,
+    opts: {
+      redirect: string;
+      ipAddress?: string;
+      userAgent?: string;
+      enterpriseOrg?: {
+        organizationId: string;
+        domain: string;
+        jitAutoProvision: boolean;
+        ssoConfigId: string;
+      };
+    },
+  ) {
+    const isSso = Boolean(opts.enterpriseOrg);
+    const unverifiedCode = isSso
+      ? 'sso_email_unverified'
+      : profile.provider === 'google'
+        ? 'google_email_unverified'
+        : `${profile.provider}_email_unverified`;
+    const failedCode = isSso
+      ? 'sso_failed'
+      : profile.provider === 'google'
+        ? 'google_failed'
+        : `${profile.provider}_failed`;
+
+    if (!profile.email || !profile.email.includes('@')) {
+      throw new GoogleOAuthError(failedCode);
     }
-    if (profile.email_verified !== true) {
-      throw new GoogleOAuthError('google_email_unverified');
+    if (profile.emailVerified !== true) {
+      throw new GoogleOAuthError(unverifiedCode);
     }
 
     const email = profile.email.toLowerCase().trim();
-    const fullName = profile.name?.trim() || email.split('@')[0] || 'User';
-    const googleIdentity: GoogleIdentity = {
-      id: profile.sub,
+    const emailDomain = email.split('@')[1]?.toLowerCase() ?? '';
+    if (opts.enterpriseOrg && emailDomain !== opts.enterpriseOrg.domain) {
+      this.logger.warn(
+        `[SSO] Domain mismatch for org ${opts.enterpriseOrg.organizationId}: expected @${opts.enterpriseOrg.domain}, got @${emailDomain}`,
+      );
+      throw new GoogleOAuthError('sso_domain_mismatch');
+    }
+
+    const fullName = profile.fullName?.trim() || email.split('@')[0] || 'User';
+    const providerIdentity: ExternalIdentity = {
+      id: profile.providerUserId,
       email,
-      picture: profile.picture,
+      ...(profile.picture ? { picture: profile.picture } : {}),
       lastLogin: new Date().toISOString(),
+      ...(profile.extraProfile ?? {}),
     };
 
-    // Case-insensitive: register() stores emails as typed, Google returns lowercase.
+    // Case-insensitive: register() stores emails as typed, external IdPs return normalized email.
     let user = await this.prisma.user.findFirst({
-      where: { email: { equals: email, mode: 'insensitive' } },
+      where: { email: { equals: escapeLike(email), mode: 'insensitive' } },
       orderBy: { createdAt: 'asc' },
     });
     let isNewUser = false;
-    let finalRedirect = redirect;
+    let finalRedirect = opts.redirect;
 
     if (user) {
       if (!user.isActive || user.deletedAt) {
@@ -803,33 +1359,62 @@ export class AuthService {
 
       const currentProfiles =
         (user.providerProfiles as Record<string, unknown> | null) || {};
+      const nextProfiles: Record<string, unknown> = {
+        ...currentProfiles,
+        [profile.provider]: providerIdentity,
+      };
+      if (
+        profile.provider === 'github' &&
+        typeof profile.extraProfile?.username === 'string' &&
+        !currentProfiles.githubUsername
+      ) {
+        nextProfiles.githubUsername = profile.extraProfile.username;
+      }
 
       user = await this.prisma.user.update({
         where: { id: user.id },
         data: {
-          providerProfiles: { ...currentProfiles, google: googleIdentity },
+          providerProfiles: nextProfiles as any,
           emailVerifiedAt: user.emailVerifiedAt || new Date(),
           fullName: user.fullName || fullName,
         },
       });
-      // Existing users keep their redirect — /invite/:token auto-accepts for logged-in users.
+
+      if (opts.enterpriseOrg) {
+        await this.ensureEnterpriseMembership(
+          user.id,
+          email,
+          opts.enterpriseOrg,
+        );
+      }
     } else {
       isNewUser = true;
-      const inviteToken = /^\/invite\/([^/?#]+)/.exec(redirect)?.[1];
-      user = inviteToken
-        ? await this.createGoogleUserFromInvite(
-            email,
-            fullName,
-            googleIdentity,
-            decodeURIComponent(inviteToken),
-          )
-        : await this.createGoogleUserWithWorkspace(
-            email,
-            fullName,
-            googleIdentity,
-          );
-      // The invitation is already accepted inside the transaction.
-      if (inviteToken) finalRedirect = '/dashboard';
+      const inviteToken = /^\/invite\/([^/?#]+)/.exec(opts.redirect)?.[1];
+      if (inviteToken) {
+        user = await this.createExternalUserFromInvite(
+          email,
+          fullName,
+          profile.provider,
+          providerIdentity,
+          decodeURIComponent(inviteToken),
+        );
+        finalRedirect = '/dashboard';
+      } else if (opts.enterpriseOrg) {
+        user = await this.createExternalUserForEnterpriseSso(
+          email,
+          fullName,
+          profile.provider,
+          providerIdentity,
+          opts.enterpriseOrg,
+        );
+      } else {
+        user = await this.createExternalUserWithWorkspace(
+          email,
+          fullName,
+          profile.provider,
+          providerIdentity,
+        );
+      }
     }
 
     const { refreshToken, rawToken } = this.generateRefreshToken();
@@ -856,8 +1441,8 @@ export class AuthService {
         tokenHash: refreshToken.hash,
         familyId: newLoginFamilyId,
         expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), // 7 days
-        ipAddress,
-        userAgent,
+        ipAddress: opts.ipAddress,
+        userAgent: opts.userAgent,
         deviceInfo: { client: 'web' },
       },
     });
@@ -873,16 +1458,37 @@ export class AuthService {
       data: { lastLoginAt: new Date() },
     });
 
-    const firstMembership = await this.resolveDefaultMembership(user.id);
+    const preferredOrgId = opts.enterpriseOrg?.organizationId;
+    const activeMembership =
+      (preferredOrgId &&
+        typeof this.prisma.organizationMember?.findUnique === 'function' &&
+        (await this.prisma.organizationMember.findUnique({
+          where: {
+            organizationId_userId: {
+              organizationId: preferredOrgId,
+              userId: user.id,
+            },
+          },
+          include: { organization: true },
+        }))) ||
+      (await this.resolveDefaultMembership(user.id));
 
-    if (firstMembership?.organizationId) {
+    const auditOrgId = preferredOrgId ?? activeMembership?.organizationId;
+    if (auditOrgId) {
       this.eventEmitter.emit('audit.log', {
-        organizationId: firstMembership.organizationId,
-        action: 'user.login.google',
+        organizationId: auditOrgId,
+        action: `user.login.${profile.provider}`,
         actorId: user.id,
         resourceType: 'USER',
         resourceId: user.id,
-        metadata: { ipAddress, userAgent, provider: 'GOOGLE' },
+        metadata: {
+          ipAddress: opts.ipAddress,
+          userAgent: opts.userAgent,
+          provider: profile.provider.toUpperCase(),
+          ...(opts.enterpriseOrg
+            ? { ssoConfigId: opts.enterpriseOrg.ssoConfigId }
+            : {}),
+        },
       });
     }
 
@@ -892,6 +1498,213 @@ export class AuthService {
       redirect: finalRedirect,
       isNewUser,
       userId: user.id,
+      preferredOrganizationId: preferredOrgId,
+    };
+  }
+
+  private async ensureEnterpriseMembership(
+    userId: string,
+    email: string,
+    enterpriseOrg: { organizationId: string; jitAutoProvision: boolean },
+  ) {
+    const existing = await this.prisma.organizationMember.findUnique({
+      where: {
+        organizationId_userId: {
+          organizationId: enterpriseOrg.organizationId,
+          userId,
+        },
+      },
+    });
+    if (existing && existing.removedAt === null) {
+      return;
+    }
+
+    // Check if there is a pending invitation for this org + email first
+    const pendingInvite =
+      typeof this.prisma.organizationInvitation?.findFirst === 'function'
+        ? await this.prisma.organizationInvitation.findFirst({
+            where: {
+              organizationId: enterpriseOrg.organizationId,
+              email: { equals: escapeLike(email), mode: 'insensitive' },
+              status: 'PENDING',
+              expiresAt: { gt: new Date() },
+            },
+          })
+        : null;
+
+    if (!pendingInvite && !enterpriseOrg.jitAutoProvision) {
+      throw new GoogleOAuthError('sso_user_not_invited');
+    }
+
+    await this.assertOrgSeatCapacity(enterpriseOrg.organizationId);
+
+    await this.prisma.$transaction(async (tx) => {
+      if (pendingInvite) {
+        await tx.organizationInvitation.update({
+          where: { id: pendingInvite.id },
+          data: { status: 'ACCEPTED', updatedBy: userId },
+        });
+      }
+      if (existing) {
+        await tx.organizationMember.update({
+          where: { id: existing.id },
+          data: {
+            removedAt: null,
+            role: 'MEMBER',
+            joinedAt: new Date(),
+            updatedBy: userId,
+          },
+        });
+      } else {
+        await tx.organizationMember.create({
+          data: {
+            organizationId: enterpriseOrg.organizationId,
+            userId,
+            role: 'MEMBER',
+            invitedBy: pendingInvite?.invitedBy ?? null,
+            createdBy: userId,
+            updatedBy: userId,
+          },
+        });
+      }
+    });
+  }
+
+  private async assertOrgSeatCapacity(organizationId: string) {
+    if (typeof this.prisma.organizationMember?.count !== 'function') return;
+    const [activeCount, sub] = await Promise.all([
+      this.prisma.organizationMember.count({
+        where: { organizationId, removedAt: null },
+      }),
+      typeof this.prisma.subscription?.findUnique === 'function'
+        ? this.prisma.subscription.findUnique({
+            where: { organizationId },
+            select: { plan: true, status: true, currentPeriodEnd: true },
+          })
+        : Promise.resolve(null),
+    ]);
+
+    let effectivePlan = 'FREE';
+    if (sub) {
+      if (sub.status === 'ACTIVE') effectivePlan = sub.plan;
+      else if (
+        sub.status === 'CANCELLED' &&
+        sub.currentPeriodEnd &&
+        sub.currentPeriodEnd > new Date()
+      ) {
+        effectivePlan = sub.plan;
+      }
+    }
+    const maxSeats = ENTERPRISE_USER_LIMITS[effectivePlan] ?? 2;
+    if (activeCount >= maxSeats) {
+      throw new GoogleOAuthError('sso_seat_limit_reached');
+    }
+  }
+
+  async issueMobileExchangeCode(payload: {
+    userId: string;
+    redirect: string;
+    isNewUser: boolean;
+    preferredOrganizationId?: string;
+    provider: string;
+  }): Promise<string> {
+    const rawCode = crypto.randomBytes(32).toString('base64url');
+    const tokenHash = crypto.createHash('sha256').update(rawCode).digest('hex');
+    await this.prisma.ssoFlowChallenge.create({
+      data: {
+        kind: 'MOBILE_EXCHANGE',
+        tokenHash,
+        payload,
+        expiresAt: new Date(Date.now() + 2 * 60 * 1000),
+      },
+    });
+    return rawCode;
+  }
+
+  async redeemMobileExchangeCode(
+    rawCode: string,
+    ipAddress?: string,
+    userAgent?: string,
+  ) {
+    if (!rawCode || typeof rawCode !== 'string' || rawCode.length < 16) {
+      throw new UnauthorizedException('Invalid SSO exchange code');
+    }
+    const tokenHash = crypto.createHash('sha256').update(rawCode).digest('hex');
+    const now = new Date();
+    const record = await this.prisma.ssoFlowChallenge.findUnique({
+      where: { tokenHash },
+    });
+    if (
+      !record ||
+      record.kind !== 'MOBILE_EXCHANGE' ||
+      record.consumedAt !== null ||
+      record.expiresAt <= now
+    ) {
+      throw new UnauthorizedException('Expired or invalid SSO exchange code');
+    }
+
+    const updated = await this.prisma.ssoFlowChallenge.updateMany({
+      where: { id: record.id, consumedAt: null },
+      data: { consumedAt: now },
+    });
+    if (updated.count !== 1) {
+      throw new UnauthorizedException('SSO exchange code already redeemed');
+    }
+
+    const p = record.payload as {
+      userId: string;
+      isNewUser?: boolean;
+      preferredOrganizationId?: string;
+      provider?: string;
+    };
+    const user = await this.usersService.findById(p.userId);
+    if (!user || !user.isActive || user.deletedAt) {
+      throw new UnauthorizedException('Session is no longer valid');
+    }
+
+    const { refreshToken, rawToken } = this.generateRefreshToken();
+    const newFamilyId = randomUUID();
+    await this.prisma.refreshToken.updateMany({
+      where: {
+        userId: user.id,
+        isRevoked: false,
+        expiresAt: { gt: now },
+        NOT: { deviceInfo: { path: ['client'], equals: 'extension' } },
+      },
+      data: {
+        isRevoked: true,
+        revokedAt: now,
+        replacedByTokenId: 'SESSION_DISPLACED',
+      },
+    });
+    await this.prisma.refreshToken.create({
+      data: {
+        userId: user.id,
+        tokenHash: refreshToken.hash,
+        familyId: newFamilyId,
+        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+        ipAddress,
+        userAgent,
+        deviceInfo: { client: 'mobile' },
+      },
+    });
+
+    const accessToken = this.tokenService.generateAccessToken(
+      user.id,
+      user.email,
+      newFamilyId,
+    );
+    const context = await this.getSessionContext(
+      user.id,
+      p.preferredOrganizationId,
+    );
+
+    return {
+      accessToken,
+      refreshToken: rawToken,
+      user: context.user,
+      organization: context.organization,
+      isNewUser: Boolean(p.isNewUser),
     };
   }
 
@@ -943,13 +1756,29 @@ export class AuthService {
    * currently authenticated user. Used by the OAuth callback page to hydrate the
    * client session without passing profile data through the URL.
    */
-  async getSessionContext(userId: string) {
+  async getSessionContext(userId: string, preferredOrganizationId?: string) {
     const user = await this.usersService.findById(userId);
     if (!user || !user.isActive || user.deletedAt) {
       throw new UnauthorizedException('Session is no longer valid');
     }
 
-    const firstMembership = await this.resolveDefaultMembership(user.id);
+    const preferredMembership =
+      preferredOrganizationId &&
+      typeof this.prisma.organizationMember?.findUnique === 'function'
+        ? await this.prisma.organizationMember.findUnique({
+            where: {
+              organizationId_userId: {
+                organizationId: preferredOrganizationId,
+                userId: user.id,
+              },
+            },
+            include: { organization: true },
+          })
+        : null;
+    const firstMembership =
+      preferredMembership && preferredMembership.removedAt === null
+        ? preferredMembership
+        : await this.resolveDefaultMembership(user.id);
 
     return {
       user: {
@@ -1053,8 +1882,224 @@ export class AuthService {
     };
   }
 
+  private async fetchMicrosoftProfile(
+    code: string,
+    expectedNonce: string,
+  ): Promise<{
+    sub: string;
+    email: string;
+    emailVerified: boolean;
+    name?: string;
+    tenantId?: string;
+  }> {
+    const { clientId, clientSecret, tenantId, redirectUri } =
+      this.getMicrosoftOAuthConfig();
+    if (!clientId || !clientSecret) {
+      throw new GoogleOAuthError('microsoft_not_configured');
+    }
+
+    const tokenRes = await fetch(
+      `https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/token`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          code,
+          client_id: clientId,
+          client_secret: clientSecret,
+          redirect_uri: redirectUri,
+          grant_type: 'authorization_code',
+          scope: 'openid email profile User.Read',
+        }).toString(),
+      },
+    );
+
+    if (!tokenRes.ok) {
+      const errText = await tokenRes.text().catch(() => '');
+      this.logger.error(
+        `Microsoft token exchange failed: ${tokenRes.status} ${errText}`,
+      );
+      throw new GoogleOAuthError('microsoft_failed');
+    }
+
+    const tokenData = (await tokenRes.json()) as {
+      access_token?: string;
+      id_token?: string;
+    };
+    if (!tokenData.id_token) {
+      throw new GoogleOAuthError('microsoft_failed');
+    }
+
+    const jwks = createRemoteJWKSet(
+      new URL(
+        `https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/discovery/v2.0/keys`,
+      ),
+    );
+    let claims: Record<string, unknown>;
+    try {
+      const verified = await jwtVerify(tokenData.id_token, jwks, {
+        audience: clientId,
+      });
+      claims = verified.payload as Record<string, unknown>;
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Microsoft ID token verification failed: ${(err as Error).message}`,
+      );
+      throw new GoogleOAuthError('microsoft_failed');
+    }
+
+    const tid = typeof claims.tid === 'string' ? claims.tid : '';
+    const expectedIssuer = `https://login.microsoftonline.com/${tid}/v2.0`;
+    if (
+      !tid ||
+      claims.iss !== expectedIssuer ||
+      (expectedNonce && claims.nonce !== expectedNonce)
+    ) {
+      throw new GoogleOAuthError('microsoft_failed');
+    }
+
+    // Check Microsoft verified email claim or xms_edov (Email Domain Owner Verified).
+    if (claims.email_verified === false || claims.xms_edov === false) {
+      throw new GoogleOAuthError('microsoft_email_unverified');
+    }
+
+    let email =
+      (typeof claims.email === 'string' ? claims.email : '') ||
+      (typeof claims.preferred_username === 'string' &&
+      !claims.preferred_username.includes('#EXT#')
+        ? claims.preferred_username
+        : '');
+    let name = typeof claims.name === 'string' ? claims.name : undefined;
+
+    if ((!email || !email.includes('@')) && tokenData.access_token) {
+      const meRes = await fetch('https://graph.microsoft.com/v1.0/me', {
+        headers: { Authorization: `Bearer ${tokenData.access_token}` },
+      });
+      if (meRes.ok) {
+        const me = (await meRes.json()) as {
+          mail?: string;
+          userPrincipalName?: string;
+          displayName?: string;
+        };
+        const candidate =
+          me.mail ||
+          (me.userPrincipalName && !me.userPrincipalName.includes('#EXT#')
+            ? me.userPrincipalName
+            : '');
+        if (candidate && candidate.includes('@')) {
+          email = candidate;
+        }
+        if (!name && me.displayName) name = me.displayName;
+      }
+    }
+
+    const sub = typeof claims.sub === 'string' ? claims.sub : '';
+    if (!sub || !email || !email.includes('@')) {
+      throw new GoogleOAuthError('microsoft_email_unverified');
+    }
+
+    return {
+      sub,
+      email,
+      emailVerified:
+        claims.email_verified !== false && claims.xms_edov !== false,
+      name,
+      tenantId: tid,
+    };
+  }
+
+  private async fetchGithubProfile(code: string): Promise<{
+    id: string;
+    email: string;
+    emailVerified: boolean;
+    name?: string;
+    avatarUrl?: string;
+    login?: string;
+  }> {
+    const { clientId, clientSecret, redirectUri } = this.getGithubOAuthConfig();
+    if (!clientId || !clientSecret) {
+      throw new GoogleOAuthError('github_not_configured');
+    }
+
+    const tokenRes = await fetch(
+      'https://github.com/login/oauth/access_token',
+      {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({
+          client_id: clientId,
+          client_secret: clientSecret,
+          code,
+          redirect_uri: redirectUri,
+        }).toString(),
+      },
+    );
+
+    if (!tokenRes.ok) {
+      this.logger.error(`GitHub token exchange failed: ${tokenRes.status}`);
+      throw new GoogleOAuthError('github_failed');
+    }
+
+    const tokenData = (await tokenRes.json()) as {
+      access_token?: string;
+      error?: string;
+    };
+    if (!tokenData.access_token) {
+      throw new GoogleOAuthError('github_failed');
+    }
+
+    const ghHeaders = {
+      Authorization: `Bearer ${tokenData.access_token}`,
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'WITHUS-Auth',
+    };
+
+    const [userRes, emailsRes] = await Promise.all([
+      fetch('https://api.github.com/user', { headers: ghHeaders }),
+      fetch('https://api.github.com/user/emails', { headers: ghHeaders }),
+    ]);
+
+    if (!userRes.ok || !emailsRes.ok) {
+      this.logger.error(
+        `GitHub profile fetch failed: user=${userRes.status} emails=${emailsRes.status}`,
+      );
+      throw new GoogleOAuthError('github_failed');
+    }
+
+    const ghUser = (await userRes.json()) as {
+      id: number | string;
+      login?: string;
+      name?: string;
+      avatar_url?: string;
+    };
+    const ghEmails = (await emailsRes.json()) as Array<{
+      email: string;
+      primary: boolean;
+      verified: boolean;
+    }>;
+
+    // Require GitHub-verified email; prefer primary verified email.
+    const verifiedPrimary = ghEmails.find((e) => e.primary && e.verified);
+    const anyVerified = verifiedPrimary ?? ghEmails.find((e) => e.verified);
+    if (!anyVerified?.email) {
+      throw new GoogleOAuthError('github_email_unverified');
+    }
+
+    return {
+      id: String(ghUser.id),
+      email: anyVerified.email,
+      emailVerified: true,
+      name: ghUser.name || ghUser.login,
+      avatarUrl: ghUser.avatar_url,
+      login: ghUser.login,
+    };
+  }
+
   /**
-   * Google-only accounts get an unusable random password so the existing
+   * External-auth-only accounts get an unusable random password so the existing
    * non-null passwordHash column is satisfied. They can set a real password
    * later through the forgot-password flow.
    */
@@ -1062,10 +2107,11 @@ export class AuthService {
     return HashService.hash(crypto.randomBytes(32).toString('hex'));
   }
 
-  private async createGoogleUserWithWorkspace(
+  private async createExternalUserWithWorkspace(
     email: string,
     fullName: string,
-    googleIdentity: GoogleIdentity,
+    provider: string,
+    identity: ExternalIdentity,
   ) {
     const passwordHash = await this.unusablePasswordHash();
 
@@ -1082,6 +2128,11 @@ export class AuthService {
       slug = `${baseSlug}-${randomUUID().substring(0, 6)}`;
     }
 
+    const providerProfiles: Record<string, unknown> = { [provider]: identity };
+    if (provider === 'github' && typeof identity.username === 'string') {
+      providerProfiles.githubUsername = identity.username;
+    }
+
     const { user, organization } = await this.prisma.$transaction(
       async (tx) => {
         const createdUser = await tx.user.create({
@@ -1090,7 +2141,7 @@ export class AuthService {
             fullName,
             passwordHash,
             emailVerifiedAt: new Date(),
-            providerProfiles: { google: googleIdentity },
+            providerProfiles: providerProfiles as any,
           },
         });
         const createdOrg = await tx.organization.create({
@@ -1119,10 +2170,11 @@ export class AuthService {
     return user;
   }
 
-  private async createGoogleUserFromInvite(
+  private async createExternalUserFromInvite(
     email: string,
     fullName: string,
-    googleIdentity: GoogleIdentity,
+    provider: string,
+    identity: ExternalIdentity,
     inviteToken: string,
   ) {
     const tokenHash = crypto
@@ -1144,6 +2196,10 @@ export class AuthService {
     }
 
     const passwordHash = await this.unusablePasswordHash();
+    const providerProfiles: Record<string, unknown> = { [provider]: identity };
+    if (provider === 'github' && typeof identity.username === 'string') {
+      providerProfiles.githubUsername = identity.username;
+    }
 
     const user = await this.prisma.$transaction(async (tx) => {
       const createdUser = await tx.user.create({
@@ -1152,7 +2208,7 @@ export class AuthService {
           fullName,
           passwordHash,
           emailVerifiedAt: new Date(),
-          providerProfiles: { google: googleIdentity },
+          providerProfiles: providerProfiles as any,
         },
       });
       await tx.organizationInvitation.update({
@@ -1179,14 +2235,90 @@ export class AuthService {
 
     return user;
   }
+
+  private async createExternalUserForEnterpriseSso(
+    email: string,
+    fullName: string,
+    provider: string,
+    identity: ExternalIdentity,
+    enterpriseOrg: { organizationId: string; jitAutoProvision: boolean },
+  ) {
+    const pendingInvite =
+      typeof this.prisma.organizationInvitation?.findFirst === 'function'
+        ? await this.prisma.organizationInvitation.findFirst({
+            where: {
+              organizationId: enterpriseOrg.organizationId,
+              email: { equals: escapeLike(email), mode: 'insensitive' },
+              status: 'PENDING',
+              expiresAt: { gt: new Date() },
+            },
+          })
+        : null;
+
+    if (!pendingInvite && !enterpriseOrg.jitAutoProvision) {
+      throw new GoogleOAuthError('sso_user_not_invited');
+    }
+
+    await this.assertOrgSeatCapacity(enterpriseOrg.organizationId);
+    const passwordHash = await this.unusablePasswordHash();
+
+    const user = await this.prisma.$transaction(async (tx) => {
+      const createdUser = await tx.user.create({
+        data: {
+          email,
+          fullName,
+          passwordHash,
+          emailVerifiedAt: new Date(),
+          providerProfiles: { [provider]: identity } as any,
+        },
+      });
+      if (pendingInvite) {
+        await tx.organizationInvitation.update({
+          where: { id: pendingInvite.id },
+          data: { status: 'ACCEPTED', updatedBy: createdUser.id },
+        });
+      }
+      await tx.organizationMember.create({
+        data: {
+          organizationId: enterpriseOrg.organizationId,
+          userId: createdUser.id,
+          role: 'MEMBER',
+          invitedBy: pendingInvite?.invitedBy ?? null,
+          createdBy: createdUser.id,
+          updatedBy: createdUser.id,
+        },
+      });
+      return createdUser;
+    });
+
+    if (pendingInvite) {
+      this.eventEmitter.emit(
+        'invitation.accepted',
+        new InvitationAcceptedEvent(enterpriseOrg.organizationId, user.id),
+      );
+    }
+
+    return user;
+  }
 }
 
-type GoogleIdentity = {
+export type ExternalIdentity = {
   id: string;
   email: string;
   picture?: string;
   lastLogin: string;
+  [key: string]: unknown;
 };
+
+export interface ExternalAuthProfile {
+  provider: 'google' | 'microsoft' | 'github' | 'oidc' | 'saml';
+  providerUserId: string;
+  email: string;
+  emailVerified: boolean;
+  fullName?: string;
+  picture?: string;
+  extraProfile?: Record<string, unknown>;
+}
 
 /**
  * Error carrying a stable, user-safe code. The controller passes only the code
@@ -1198,3 +2330,4 @@ export class GoogleOAuthError extends Error {
     this.name = 'GoogleOAuthError';
   }
 }
+export const ExternalAuthError = GoogleOAuthError;

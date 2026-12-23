@@ -17,11 +17,21 @@ export const envSchema = z.object({
   SMTP_PORT: z.coerce.number().optional(),
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
-  // Google OAuth Config
+  // Google, Microsoft, GitHub & Enterprise SSO Config
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   GOOGLE_REDIRECT_URI: z.string().optional(),
   GOOGLE_AUTH_REDIRECT_URI: z.string().optional(),
+  MICROSOFT_CLIENT_ID: z.string().optional(),
+  MICROSOFT_CLIENT_SECRET: z.string().optional(),
+  MICROSOFT_TENANT_ID: z.string().optional(),
+  MICROSOFT_AUTH_REDIRECT_URI: z.string().optional(),
+  GITHUB_OAUTH_CLIENT_ID: z.string().optional(),
+  GITHUB_OAUTH_CLIENT_SECRET: z.string().optional(),
+  GITHUB_AUTH_REDIRECT_URI: z.string().optional(),
+  SSO_CALLBACK_BASE_URL: z.string().optional(),
+  MCP_PUBLIC_URL: z.string().url().optional(),
+  MCP_ISSUER_URL: z.string().url().optional(),
   APP_URL: z.string().optional(),
   // ── HDFC Payment Gateway ────────────────────────────────────────────────────
   // All optional — billing module will throw ConfigService.getOrThrow() at runtime

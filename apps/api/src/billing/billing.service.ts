@@ -411,6 +411,10 @@ export class BillingService {
         totalAmount,
         internalOrderId: orderId,
         mobile: Boolean(options.mobile),
+        previousRzpSubId:
+          existing?.gatewayProvider === 'RAZORPAY'
+            ? existing.razorpaySubscriptionId
+            : null,
       });
     }
 
@@ -485,6 +489,16 @@ export class BillingService {
 
   // ─── 1b. Razorpay Checkout Initiation & Plan Sync ─────────────────────────
 
+  private getRazorpayKeyMode(): 'test' | 'live' {
+    if (!this.razorpay) return 'live';
+    if (typeof this.razorpay.getMode === 'function') {
+      return this.razorpay.getMode();
+    }
+    return this.razorpay.getPublicKeyId().startsWith('rzp_test_')
+      ? 'test'
+      : 'live';
+  }
+
   private async ensureRazorpayPlan(
     plan: PlanTier,
     billingCycle: BillingCycle,
@@ -493,10 +507,12 @@ export class BillingService {
     if (!this.razorpay) {
       throw new InternalServerErrorException('Razorpay service unavailable');
     }
+    const mode = this.getRazorpayKeyMode();
     const existing = await this.prisma.billingGatewayPlan.findUnique({
       where: {
-        provider_plan_billingCycle_amountInr: {
+        provider_mode_plan_billingCycle_amountInr: {
           provider: 'RAZORPAY',
+          mode,
           plan,
           billingCycle,
           amountInr,
@@ -518,6 +534,7 @@ export class BillingService {
         withus_plan: plan,
         billing_cycle: billingCycle,
         amount_inr: String(amountInr),
+        mode,
       },
     });
 
@@ -525,6 +542,7 @@ export class BillingService {
       await this.prisma.billingGatewayPlan.create({
         data: {
           provider: 'RAZORPAY',
+          mode,
           plan,
           billingCycle,
           amountInr,
@@ -535,8 +553,9 @@ export class BillingService {
       if (err?.code === 'P2002') {
         const raced = await this.prisma.billingGatewayPlan.findUnique({
           where: {
-            provider_plan_billingCycle_amountInr: {
+            provider_mode_plan_billingCycle_amountInr: {
               provider: 'RAZORPAY',
+              mode,
               plan,
               billingCycle,
               amountInr,
@@ -563,6 +582,7 @@ export class BillingService {
     totalAmount: number;
     internalOrderId: string;
     mobile: boolean;
+    previousRzpSubId?: string | null;
   }) {
     if (!this.razorpay) {
       throw new InternalServerErrorException(
@@ -576,6 +596,8 @@ export class BillingService {
     const appBase = this.getAppBaseUrl();
     const launchSig = this.createCheckoutLaunchSig(opts.internalOrderId);
     const hostedLauncherUrl = `${appBase}/billing/razorpay-checkout?orderId=${encodeURIComponent(opts.internalOrderId)}&sig=${encodeURIComponent(launchSig)}`;
+
+    const previousRzpSubId = opts.previousRzpSubId ?? null;
 
     await this.subscriptions.setPending(opts.organizationId, {
       plan: opts.plan,
@@ -639,6 +661,30 @@ export class BillingService {
             data: { razorpaySubscriptionId: rzpSub.id },
           }),
         ]);
+
+        // Best-effort cancel superseded Razorpay subscription so old checkout cannot double-charge.
+        if (previousRzpSubId && previousRzpSubId !== rzpSub.id) {
+          try {
+            await this.razorpay.cancelSubscription(previousRzpSubId, false);
+          } catch (cancelErr: unknown) {
+            this.logger.error(
+              `[RAZORPAY INIT] Failed to cancel superseded subscription ${previousRzpSubId} for org ${opts.organizationId}: ${(cancelErr as Error).message}`,
+            );
+            this.eventEmitter.emit('audit.log', {
+              organizationId: opts.organizationId,
+              actorId: null,
+              action: 'billing.payment_needs_review',
+              resourceType: 'PAYMENT',
+              resourceId: payment.id,
+              metadata: {
+                reason: 'SUPERSEDED_SUBSCRIPTION_CANCEL_FAILED',
+                previousRazorpaySubscriptionId: previousRzpSubId,
+                newRazorpaySubscriptionId: rzpSub.id,
+                error: (cancelErr as Error).message,
+              },
+            });
+          }
+        }
 
         this.logger.log(
           `[RAZORPAY INIT] Subscription ${rzpSub.id} created for org ${opts.organizationId}, ref ${opts.internalOrderId}`,
@@ -1312,7 +1358,10 @@ export class BillingService {
       }
     }
 
-    try {
+    const effectiveSubId =
+      razorpaySubscriptionId ?? payment.razorpaySubscriptionId;
+
+    const recordPaymentOnly = async () => {
       await this.prisma.payment.update({
         where: { id: payment.id, status: { in: ['PENDING', 'FAILED'] } },
         data: {
@@ -1320,18 +1369,53 @@ export class BillingService {
           razorpayPaymentId: rzpPayment.id,
           razorpayOrderId:
             rzpPayment.order_id ?? gatewayOrderId ?? payment.razorpayOrderId,
-          razorpaySubscriptionId:
-            razorpaySubscriptionId ?? payment.razorpaySubscriptionId,
+          razorpaySubscriptionId: effectiveSubId,
           razorpayInvoiceId: rzpPayment.invoice_id ?? payment.razorpayInvoiceId,
           processedAt: new Date(),
         },
       });
-    } catch (err: any) {
+    };
+
+    const handlePaymentUpdateError = async (err: any) => {
       if (err?.code === 'P2025') {
+        const latestPay = await this.prisma.payment.findUnique({
+          where: { id: payment.id },
+          select: { status: true },
+        });
+        if (latestPay?.status === 'SUCCESS') {
+          return {
+            success: true,
+            orderId: internalOrderId,
+            redirectPath: `/pricing?success=true&order_id=${internalOrderId}`,
+          };
+        }
+        // Subscription state/amount changed concurrently — record payment without activating.
+        const currentSub = await this.prisma.subscription.findUnique({
+          where: { id: payment.subscriptionId },
+        });
+        try {
+          await recordPaymentOnly();
+        } catch (nestedErr: any) {
+          if (nestedErr?.code === 'P2025') {
+            return {
+              success: true,
+              orderId: internalOrderId,
+              redirectPath: `/pricing?success=true&order_id=${internalOrderId}`,
+            };
+          }
+          throw nestedErr;
+        }
+        this.emitPaymentReview(currentSub ?? sub, payment, source, {
+          reason: 'CHARGED_STALE_OR_MISMATCHED_CHECKOUT',
+          expectedAmount: currentSub?.totalAmount ?? null,
+          paidAmount: payment.amount,
+          subscriptionStatus: currentSub?.status ?? null,
+          razorpayPaymentId: rzpPayment.id,
+        });
         return {
           success: true,
           orderId: internalOrderId,
-          redirectPath: `/pricing?success=true&order_id=${internalOrderId}`,
+          redirectPath: '/pricing?error=payment_review',
         };
       }
       if (err?.code === 'P2002') {
@@ -1359,9 +1443,25 @@ export class BillingService {
         };
       }
       throw err;
-    }
+    };
+
+    const latestCheckout = !isRenewal
+      ? await this.prisma.payment.findFirst({
+          where: {
+            subscriptionId: sub.id,
+            type: 'MANDATE_REGISTRATION',
+          },
+          orderBy: { createdAt: 'desc' },
+          select: { id: true, hdfcOrderId: true },
+        })
+      : null;
 
     if (!isRenewal && sub.status !== 'PENDING') {
+      try {
+        await recordPaymentOnly();
+      } catch (err: any) {
+        return handlePaymentUpdateError(err);
+      }
       this.emitPaymentReview(sub, payment, source, {
         reason: 'CHARGED_WHILE_SUBSCRIPTION_NOT_PENDING',
         subscriptionStatus: sub.status,
@@ -1374,28 +1474,79 @@ export class BillingService {
       };
     }
 
-    const effectiveSubId =
-      razorpaySubscriptionId ?? payment.razorpaySubscriptionId;
+    if (
+      !isRenewal &&
+      (payment.amount !== sub.totalAmount ||
+        Boolean(latestCheckout && latestCheckout.id !== payment.id))
+    ) {
+      try {
+        await recordPaymentOnly();
+      } catch (err: any) {
+        return handlePaymentUpdateError(err);
+      }
+      this.emitPaymentReview(sub, payment, source, {
+        reason:
+          payment.amount !== sub.totalAmount
+            ? 'CHARGED_PLAN_AMOUNT_MISMATCH'
+            : 'CHARGED_STALE_OR_MISMATCHED_CHECKOUT',
+        expectedAmount: sub.totalAmount,
+        paidAmount: payment.amount,
+        latestOrderId: latestCheckout?.hdfcOrderId ?? null,
+        razorpayPaymentId: rzpPayment.id,
+      });
+      return {
+        success: true,
+        orderId: internalOrderId,
+        redirectPath: '/pricing?error=payment_review',
+      };
+    }
 
-    await this.prisma.subscription.update({
-      where: { organizationId: sub.organizationId },
-      data: {
-        gatewayProvider: 'RAZORPAY',
-        ...(rzpPayment.method
-          ? { razorpayPaymentMethod: rzpPayment.method }
-          : {}),
-        ...(effectiveSubId ? { razorpaySubscriptionId: effectiveSubId } : {}),
-      },
-    });
-
-    await this.subscriptions.activate(sub.organizationId, {
-      periodStart,
-      periodEnd,
-      seatsAtCharge: payment.seatsAtCharge,
-      baseAmount,
-      extraUsers,
-      totalAmount,
-    });
+    try {
+      // Atomic payment settle + subscription activation so crashes cannot leave a paid org without a plan.
+      await this.prisma.$transaction([
+        this.prisma.payment.update({
+          where: { id: payment.id, status: { in: ['PENDING', 'FAILED'] } },
+          data: {
+            status: 'SUCCESS',
+            razorpayPaymentId: rzpPayment.id,
+            razorpayOrderId:
+              rzpPayment.order_id ?? gatewayOrderId ?? payment.razorpayOrderId,
+            razorpaySubscriptionId: effectiveSubId,
+            razorpayInvoiceId:
+              rzpPayment.invoice_id ?? payment.razorpayInvoiceId,
+            processedAt: new Date(),
+          },
+        }),
+        this.prisma.subscription.update({
+          where: {
+            organizationId: sub.organizationId,
+            ...(!isRenewal
+              ? { status: 'PENDING', totalAmount: payment.amount }
+              : {}),
+          },
+          data: {
+            gatewayProvider: 'RAZORPAY',
+            ...(rzpPayment.method
+              ? { razorpayPaymentMethod: rzpPayment.method }
+              : {}),
+            ...(effectiveSubId
+              ? { razorpaySubscriptionId: effectiveSubId }
+              : {}),
+            status: 'ACTIVE',
+            currentPeriodStart: periodStart,
+            currentPeriodEnd: periodEnd,
+            baseAmount,
+            extraUsers,
+            totalAmount,
+            failureCount: 0,
+            lastFailureReason: null,
+            graceUntil: null,
+          },
+        }),
+      ]);
+    } catch (err: any) {
+      return handlePaymentUpdateError(err);
+    }
 
     this.eventEmitter.emit('audit.log', {
       organizationId: sub.organizationId,
@@ -1465,7 +1616,26 @@ export class BillingService {
         const sub = await this.prisma.subscription.findFirst({
           where: { razorpaySubscriptionId: subEntity.id },
         });
-        if (!sub) break;
+        if (!sub) {
+          const priorPay = await this.prisma.payment.findFirst({
+            where: { razorpaySubscriptionId: subEntity.id },
+            orderBy: { createdAt: 'desc' },
+          });
+          if (priorPay) {
+            const currentSub = await this.prisma.subscription.findUnique({
+              where: { id: priorPay.subscriptionId },
+            });
+            if (currentSub) {
+              this.emitPaymentReview(currentSub, priorPay, 'webhook', {
+                reason: 'CHARGE_ON_SUPERSEDED_SUBSCRIPTION',
+                supersededRazorpaySubscriptionId: subEntity.id,
+                razorpayPaymentId: payEntity.id,
+                chargedInr: Math.round(Number(payEntity.amount) / 100),
+              });
+            }
+          }
+          break;
+        }
 
         // A retried webhook (after a failed confirm) must reuse the row it already
         // created: razorpayOrderId is unique, so a second create would fail forever.
@@ -2318,6 +2488,22 @@ export class BillingService {
       };
     }
 
+    if (!isRenewal && payment.amount !== sub.totalAmount) {
+      this.logger.error(
+        `[CONFIRM] Order ${orderId} CHARGED ₹${payment.amount} but subscription ${sub.id} expects ₹${sub.totalAmount} — not activating, needs review (source: ${source})`,
+      );
+      this.emitPaymentReview(sub, payment, source, {
+        reason: 'CHARGED_PLAN_AMOUNT_MISMATCH',
+        expectedAmount: sub.totalAmount,
+        paidAmount: payment.amount,
+      });
+      return {
+        success: true,
+        orderId,
+        redirectPath: '/pricing?error=payment_review',
+      };
+    }
+
     // setPending() overwrites hdfcMandateId on every checkout, so if a newer
     // checkout exists the stored mandate may not be the one this order registered.
     // Activate (the customer paid) but flag it before the first renewal.
@@ -3022,6 +3208,98 @@ export class BillingService {
     );
     if (rzpSub.status === 'halted' || rzpSub.status === 'expired') {
       await this.revokeAndExpire(sub, `Razorpay subscription ${rzpSub.status}`);
+      return;
+    }
+
+    // Reconcile missed renewal invoices before checking cancellation or seat drift.
+    if (
+      (rzpSub.status === 'active' ||
+        rzpSub.status === 'authenticated' ||
+        rzpSub.status === 'completed') &&
+      typeof this.razorpay.fetchSubscriptionInvoices === 'function'
+    ) {
+      try {
+        const invoicesRes = await this.razorpay.fetchSubscriptionInvoices(
+          sub.razorpaySubscriptionId,
+        );
+        const paidInvoices = (invoicesRes?.items ?? []).filter(
+          (inv) =>
+            inv.status === 'paid' &&
+            Boolean(inv.payment_id) &&
+            (!inv.subscription_id ||
+              inv.subscription_id === sub.razorpaySubscriptionId),
+        );
+        for (const inv of paidInvoices) {
+          const payId = inv.payment_id!;
+          const already = await this.prisma.payment.findUnique({
+            where: { razorpayPaymentId: payId },
+            select: { status: true },
+          });
+          if (already?.status === 'SUCCESS') continue;
+
+          const existingByInv = await this.prisma.payment.findFirst({
+            where: {
+              subscriptionId: sub.id,
+              OR: [
+                { razorpayInvoiceId: inv.id },
+                ...(inv.order_id ? [{ razorpayOrderId: inv.order_id }] : []),
+              ],
+            },
+            orderBy: { createdAt: 'desc' },
+          });
+          if (existingByInv?.status === 'SUCCESS') continue;
+
+          let renewalPay = existingByInv;
+          if (!renewalPay) {
+            const activeSeats =
+              await this.subscriptions.countActiveSeats(orgId);
+            const chargedInr = Math.round(Number(inv.amount ?? 0) / 100);
+            renewalPay = await this.prisma.payment.create({
+              data: {
+                subscription: { connect: { id: sub.id } },
+                type: 'RECURRING_EXECUTION',
+                status: 'PENDING',
+                gatewayProvider: 'RAZORPAY',
+                hdfcOrderId: generateHdfcId('rPM'),
+                razorpaySubscriptionId: sub.razorpaySubscriptionId,
+                razorpayOrderId: inv.order_id ?? null,
+                razorpayInvoiceId: inv.id,
+                amount: chargedInr,
+                seatsAtCharge: activeSeats,
+              },
+            });
+          }
+          await this.confirmRazorpayPayment(
+            renewalPay,
+            payId,
+            'scheduler',
+            inv.order_id ?? undefined,
+            sub.razorpaySubscriptionId,
+          );
+        }
+      } catch (err: unknown) {
+        this.logger.warn(
+          `[RAZORPAY RENEWAL SYNC] Could not reconcile invoices for ${sub.razorpaySubscriptionId}: ${(err as Error).message}`,
+        );
+      }
+    }
+
+    if (rzpSub.status === 'cancelled' || rzpSub.status === 'completed') {
+      if (
+        sub.status === 'ACTIVE' &&
+        sub.currentPeriodEnd &&
+        sub.currentPeriodEnd > now
+      ) {
+        await this.subscriptions.cancel(
+          orgId,
+          `Razorpay subscription ${rzpSub.status}`,
+        );
+      } else if (sub.currentPeriodEnd && sub.currentPeriodEnd <= now) {
+        await this.revokeAndExpire(
+          sub,
+          `Razorpay subscription ${rzpSub.status}`,
+        );
+      }
       return;
     }
 

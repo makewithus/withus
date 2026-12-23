@@ -7,6 +7,7 @@ import {
   UseGuards,
   Request,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { ApprovalsService } from '../approvals.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../authorization/guards/permissions.guard';
@@ -31,6 +32,7 @@ export class ApprovalsController {
   constructor(private readonly approvalsService: ApprovalsService) {}
 
   @Get('pending')
+  @Throttle({ default: { limit: 180, ttl: 60000 } })
   @ApiOperation({ summary: 'Get all pending approvals for the organization' })
   @RequirePermissions(Permission.APPROVAL_READ)
   async getPendingApprovals(
@@ -41,6 +43,7 @@ export class ApprovalsController {
   }
 
   @Get('requests')
+  @Throttle({ default: { limit: 180, ttl: 60000 } })
   @ApiOperation({
     summary: 'Get approval requests created by the current user',
   })

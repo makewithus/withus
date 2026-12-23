@@ -53,6 +53,9 @@ describe('Razorpay Billing — Parity, Signatures & Lifecycle Tests', () => {
   const mockRazorpay = {
     isConfigured: jest.fn(() => true),
     getPublicKeyId: jest.fn(() => mockEnv.RAZORPAY_KEY_ID),
+    getMode: jest.fn(() =>
+      (mockEnv.RAZORPAY_KEY_ID ?? '').startsWith('rzp_test_') ? 'test' : 'live',
+    ),
     createPlan: jest.fn(),
     createSubscription: jest.fn(),
     fetchSubscription: jest.fn(),
@@ -109,9 +112,21 @@ describe('Razorpay Billing — Parity, Signatures & Lifecycle Tests', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    mockPrisma.payment.findFirst.mockReset();
+    mockPrisma.payment.findUnique.mockReset();
+    mockPrisma.payment.update.mockReset().mockResolvedValue({});
+    mockPrisma.subscription.findUnique.mockReset();
+    mockPrisma.subscription.findFirst.mockReset();
+    mockPrisma.subscription.update.mockReset();
+    mockSubscriptions.findByOrgId.mockReset();
+    mockRazorpay.fetchInvoice.mockReset();
+    mockRazorpay.fetchPayment.mockReset();
+    mockRazorpay.fetchSubscription.mockReset();
+    mockRazorpay.cancelSubscription.mockReset();
     mockEnv.BILLING_PROVIDER = 'razorpay';
     mockEnv.RAZORPAY_BILLING_MODE = 'subscriptions';
     mockEnv.RAZORPAY_KEY_SECRET = TEST_KEY_SECRET;
+    mockEnv.RAZORPAY_KEY_ID = 'rzp_test_withus001';
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -373,7 +388,16 @@ describe('Razorpay Billing — Parity, Signatures & Lifecycle Tests', () => {
       });
 
       expect(out.success).toBe(true);
-      expect(mockSubscriptions.activate).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.subscription.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            organizationId: 'org-1',
+            status: 'PENDING',
+            totalAmount: 499,
+          }),
+          data: expect.objectContaining({ status: 'ACTIVE', totalAmount: 499 }),
+        }),
+      );
       expect(mockEventEmitter.emit).toHaveBeenCalledWith(
         'audit.log',
         expect.objectContaining({
@@ -452,7 +476,12 @@ describe('Razorpay Billing — Parity, Signatures & Lifecycle Tests', () => {
         },
       });
 
-      expect(mockSubscriptions.activate).toHaveBeenCalled();
+      expect(mockPrisma.subscription.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ organizationId: 'org-1' }),
+          data: expect.objectContaining({ status: 'ACTIVE' }),
+        }),
+      );
 
       mockPrisma.subscription.findFirst.mockResolvedValueOnce({
         id: 'sub-row-1',
@@ -930,9 +959,15 @@ describe('Razorpay Billing — Parity, Signatures & Lifecycle Tests', () => {
       });
       expect(summary.charged).toBe(1);
       expect(summary.errors).toBe(0);
-      expect(mockSubscriptions.activate).toHaveBeenCalledWith(
-        'org-1',
-        expect.objectContaining({ totalAmount: 499 }),
+      expect(mockPrisma.subscription.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            organizationId: 'org-1',
+            status: 'PENDING',
+            totalAmount: 499,
+          }),
+          data: expect.objectContaining({ status: 'ACTIVE', totalAmount: 499 }),
+        }),
       );
     });
 
@@ -1148,7 +1183,12 @@ describe('Razorpay Billing — Parity, Signatures & Lifecycle Tests', () => {
       });
 
       expect(out.success).toBe(true);
-      expect(mockSubscriptions.activate).toHaveBeenCalled();
+      expect(mockPrisma.subscription.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ organizationId: 'org-1' }),
+          data: expect.objectContaining({ status: 'ACTIVE' }),
+        }),
+      );
 
       // Still rejects if 64-hex mismatch points to uncaptured / unknown payment
       mockPrisma.payment.findUnique
@@ -1235,7 +1275,12 @@ describe('Razorpay Billing — Parity, Signatures & Lifecycle Tests', () => {
       });
 
       expect(out.success).toBe(true);
-      expect(mockSubscriptions.activate).toHaveBeenCalled();
+      expect(mockPrisma.subscription.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ organizationId: 'org-1' }),
+          data: expect.objectContaining({ status: 'ACTIVE' }),
+        }),
+      );
 
       // Still rejects if 64-hex mismatch points to uncaptured / unknown payment
       mockPrisma.payment.findUnique
@@ -1345,7 +1390,11 @@ describe('Razorpay Billing — Parity, Signatures & Lifecycle Tests', () => {
       await service.handleRazorpayWebhook(chargedEvent);
 
       expect(mockPrisma.payment.create).not.toHaveBeenCalled();
-      expect(mockSubscriptions.activate).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.subscription.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ status: 'ACTIVE' }),
+        }),
+      );
     });
 
     it('RZP-1: a concurrent duplicate create (P2002) falls back to the row the other delivery made', async () => {
@@ -1359,7 +1408,11 @@ describe('Razorpay Billing — Parity, Signatures & Lifecycle Tests', () => {
 
       await service.handleRazorpayWebhook(chargedEvent);
 
-      expect(mockSubscriptions.activate).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.subscription.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ status: 'ACTIVE' }),
+        }),
+      );
     });
 
     it('RZP-1: skips when the renewal row is already SUCCESS', async () => {
@@ -1384,9 +1437,11 @@ describe('Razorpay Billing — Parity, Signatures & Lifecycle Tests', () => {
 
       await service.handleRazorpayWebhook(chargedEvent);
 
-      expect(mockSubscriptions.activate).toHaveBeenCalledWith(
-        'org-9',
-        expect.objectContaining({ totalAmount: 499, baseAmount: 499 }),
+      expect(mockPrisma.subscription.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { organizationId: 'org-9' },
+          data: expect.objectContaining({ totalAmount: 499, baseAmount: 499 }),
+        }),
       );
     });
 
@@ -1434,6 +1489,374 @@ describe('Razorpay Billing — Parity, Signatures & Lifecycle Tests', () => {
 
       expect(res.redirectPath).toBe('/pricing?error=payment_not_found');
       expect(mockRazorpay.fetchPayment).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Production-readiness hardening regressions', () => {
+    it('blocks ₹499 checkout from activating a ₹9,990 Business annual subscription', async () => {
+      const oldPayment = {
+        id: 'pay-old-499',
+        subscriptionId: 'sub-row-1',
+        type: 'MANDATE_REGISTRATION',
+        status: 'PENDING',
+        gatewayProvider: 'RAZORPAY',
+        hdfcOrderId: 'wPMOLD499',
+        razorpaySubscriptionId: 'sub_old_499',
+        amount: 499,
+        seatsAtCharge: 2,
+      };
+      const newerSub = {
+        id: 'sub-row-1',
+        organizationId: 'org-1',
+        status: 'PENDING',
+        plan: 'BUSINESS',
+        billingCycle: 'ANNUAL',
+        baseAmount: 9990,
+        extraUsers: 0,
+        totalAmount: 9990,
+      };
+      mockPrisma.subscription.findUnique.mockResolvedValueOnce(newerSub);
+      mockPrisma.payment.findFirst.mockResolvedValueOnce({
+        id: 'pay-new-9990',
+        hdfcOrderId: 'wPMNEW9990',
+      });
+      mockPrisma.payment.update.mockResolvedValueOnce({});
+      mockRazorpay.fetchPayment.mockResolvedValueOnce({
+        id: 'pay_rzp_499',
+        status: 'captured',
+        amount: 49900,
+        currency: 'INR',
+        method: 'upi',
+      });
+
+      const out = await (service as any).confirmRazorpayPayment(
+        oldPayment,
+        'pay_rzp_499',
+        'verify',
+        undefined,
+        'sub_old_499',
+      );
+
+      expect(out.redirectPath).toBe('/pricing?error=payment_review');
+      expect(mockPrisma.payment.update).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.subscription.update).not.toHaveBeenCalled();
+      expect(mockEventEmitter.emit).toHaveBeenCalledWith(
+        'audit.log',
+        expect.objectContaining({
+          action: 'billing.payment_needs_review',
+          metadata: expect.objectContaining({
+            reason: 'CHARGED_PLAN_AMOUNT_MISMATCH',
+            expectedAmount: 9990,
+            paidAmount: 499,
+          }),
+        }),
+      );
+    });
+
+    it('separates test and live BillingGatewayPlan cache keys', async () => {
+      mockPrisma.billingGatewayPlan.findUnique.mockResolvedValue(null);
+      mockPrisma.billingGatewayPlan.create.mockResolvedValue({});
+      mockRazorpay.createPlan
+        .mockResolvedValueOnce({ id: 'plan_test_1' })
+        .mockResolvedValueOnce({ id: 'plan_live_1' });
+
+      mockEnv.RAZORPAY_KEY_ID = 'rzp_test_withus001';
+      await (service as any).ensureRazorpayPlan('PRO', 'MONTHLY', 499);
+      mockEnv.RAZORPAY_KEY_ID = 'rzp_live_withus999';
+      await (service as any).ensureRazorpayPlan('PRO', 'MONTHLY', 499);
+
+      expect(mockPrisma.billingGatewayPlan.findUnique).toHaveBeenNthCalledWith(
+        1,
+        {
+          where: {
+            provider_mode_plan_billingCycle_amountInr: {
+              provider: 'RAZORPAY',
+              mode: 'test',
+              plan: 'PRO',
+              billingCycle: 'MONTHLY',
+              amountInr: 499,
+            },
+          },
+        },
+      );
+      expect(mockPrisma.billingGatewayPlan.findUnique).toHaveBeenNthCalledWith(
+        2,
+        {
+          where: {
+            provider_mode_plan_billingCycle_amountInr: {
+              provider: 'RAZORPAY',
+              mode: 'live',
+              plan: 'PRO',
+              billingCycle: 'MONTHLY',
+              amountInr: 499,
+            },
+          },
+        },
+      );
+      mockEnv.RAZORPAY_KEY_ID = 'rzp_test_withus001';
+    });
+
+    it('cancels superseded Razorpay subscription on re-checkout and flags webhook charges on old subscriptions', async () => {
+      mockSubscriptions.findByOrgId.mockResolvedValueOnce({
+        id: 'sub-row-1',
+        organizationId: 'org-1',
+        status: 'PENDING',
+        gatewayProvider: 'RAZORPAY',
+        razorpaySubscriptionId: 'sub_old_rzp',
+      });
+      mockSubscriptions.countActiveSeats.mockResolvedValueOnce(1);
+      mockSubscriptions.setPending.mockResolvedValueOnce({});
+      mockPrisma.payment.create.mockResolvedValueOnce({ id: 'pay-new-1' });
+      mockPrisma.billingGatewayPlan.findUnique.mockResolvedValueOnce({
+        externalPlanId: 'plan_test_1',
+      });
+      mockRazorpay.createSubscription.mockResolvedValueOnce({
+        id: 'sub_new_rzp',
+      });
+      mockPrisma.subscription.update.mockResolvedValueOnce({});
+      mockPrisma.payment.update.mockResolvedValueOnce({});
+      mockRazorpay.cancelSubscription.mockRejectedValueOnce(
+        new Error('Razorpay down'),
+      );
+
+      await service.initiatePayment(
+        'org-1',
+        'owner@acme.com',
+        'PRO',
+        'MONTHLY',
+        '9876543210',
+      );
+
+      expect(mockRazorpay.cancelSubscription).toHaveBeenCalledWith(
+        'sub_old_rzp',
+        false,
+      );
+      expect(mockEventEmitter.emit).toHaveBeenCalledWith(
+        'audit.log',
+        expect.objectContaining({
+          action: 'billing.payment_needs_review',
+          metadata: expect.objectContaining({
+            reason: 'SUPERSEDED_SUBSCRIPTION_CANCEL_FAILED',
+            previousRazorpaySubscriptionId: 'sub_old_rzp',
+            newRazorpaySubscriptionId: 'sub_new_rzp',
+          }),
+        }),
+      );
+
+      mockPrisma.payment.findUnique.mockResolvedValueOnce(null);
+      mockPrisma.payment.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          id: 'pay-old-sub',
+          subscriptionId: 'sub-row-1',
+          hdfcOrderId: 'wPMOLD',
+          amount: 499,
+        });
+      mockPrisma.subscription.findFirst.mockResolvedValueOnce(null);
+      mockPrisma.subscription.findUnique.mockResolvedValueOnce({
+        id: 'sub-row-1',
+        organizationId: 'org-1',
+        status: 'ACTIVE',
+      });
+
+      await service.handleRazorpayWebhook({
+        entity: 'event',
+        event: RAZORPAY_WEBHOOK_EVENTS.SUBSCRIPTION_CHARGED,
+        payload: {
+          subscription: {
+            entity: {
+              id: 'sub_old_rzp',
+              entity: 'subscription',
+              plan_id: 'plan_old',
+              status: 'active',
+            },
+          },
+          payment: {
+            entity: {
+              id: 'pay_old_double',
+              entity: 'payment',
+              amount: 49900,
+              currency: 'INR',
+              status: 'captured',
+              created_at: Math.floor(Date.now() / 1000),
+            },
+          },
+        },
+      });
+
+      expect(mockEventEmitter.emit).toHaveBeenCalledWith(
+        'audit.log',
+        expect.objectContaining({
+          action: 'billing.payment_needs_review',
+          metadata: expect.objectContaining({
+            reason: 'CHARGE_ON_SUPERSEDED_SUBSCRIPTION',
+            supersededRazorpaySubscriptionId: 'sub_old_rzp',
+          }),
+        }),
+      );
+    });
+
+    it('records payment without activating if subscription changes concurrently before atomic transaction (P2025)', async () => {
+      const pendingPay = {
+        id: 'pay-race-1',
+        subscriptionId: 'sub-row-1',
+        type: 'MANDATE_REGISTRATION',
+        status: 'PENDING',
+        gatewayProvider: 'RAZORPAY',
+        hdfcOrderId: 'wPMRACE1',
+        razorpaySubscriptionId: 'sub_race',
+        amount: 499,
+        seatsAtCharge: 2,
+      };
+      mockPrisma.subscription.findUnique
+        .mockResolvedValueOnce({
+          id: 'sub-row-1',
+          organizationId: 'org-1',
+          status: 'PENDING',
+          plan: 'PRO',
+          billingCycle: 'MONTHLY',
+          baseAmount: 499,
+          extraUsers: 0,
+          totalAmount: 499,
+        })
+        .mockResolvedValueOnce({
+          id: 'sub-row-1',
+          organizationId: 'org-1',
+          status: 'PENDING',
+          totalAmount: 9990,
+        });
+      mockPrisma.payment.findFirst.mockResolvedValueOnce({
+        id: 'pay-race-1',
+        hdfcOrderId: 'wPMRACE1',
+      });
+      mockPrisma.$transaction.mockRejectedValueOnce({ code: 'P2025' });
+      mockPrisma.payment.findUnique.mockResolvedValueOnce({
+        status: 'PENDING',
+      });
+      mockPrisma.payment.update.mockResolvedValueOnce({});
+      mockRazorpay.fetchPayment.mockResolvedValueOnce({
+        id: 'pay_race_rzp',
+        status: 'captured',
+        amount: 49900,
+        currency: 'INR',
+      });
+
+      const out = await (service as any).confirmRazorpayPayment(
+        pendingPay,
+        'pay_race_rzp',
+        'verify',
+        undefined,
+        'sub_race',
+      );
+
+      expect(out.redirectPath).toBe('/pricing?error=payment_review');
+      // Array args to $transaction are eagerly built in JS before P2025 rejects; the fallback call commits payment-only.
+      expect(mockPrisma.payment.update).toHaveBeenCalledTimes(2);
+      expect(mockPrisma.payment.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          where: { id: 'pay-race-1', status: { in: ['PENDING', 'FAILED'] } },
+          data: expect.objectContaining({ status: 'SUCCESS' }),
+        }),
+      );
+      expect(mockEventEmitter.emit).toHaveBeenCalledWith(
+        'audit.log',
+        expect.objectContaining({
+          action: 'billing.payment_needs_review',
+          metadata: expect.objectContaining({
+            reason: 'CHARGED_STALE_OR_MISMATCHED_CHECKOUT',
+            expectedAmount: 9990,
+            paidAmount: 499,
+          }),
+        }),
+      );
+    });
+
+    it('reconciles missed Razorpay renewal invoice and missed cancellation during renewal sweep', async () => {
+      const futureEnd = new Date(Date.now() + 2 * 60 * 60 * 1000);
+      const sub = {
+        id: 'sub-row-sync',
+        organizationId: 'org-sync',
+        status: 'ACTIVE',
+        gatewayProvider: 'RAZORPAY',
+        razorpaySubscriptionId: 'sub_missed_1',
+        razorpayPlanId: 'plan_1',
+        razorpayPaymentMethod: 'card',
+        plan: 'PRO',
+        billingCycle: 'MONTHLY',
+        baseAmount: 499,
+        extraUsers: 0,
+        extraUserRate: 50,
+        totalAmount: 499,
+        currentPeriodEnd: futureEnd,
+      };
+      mockRazorpay.fetchSubscription.mockResolvedValueOnce({
+        id: 'sub_missed_1',
+        status: 'completed',
+      });
+      mockRazorpay.fetchSubscriptionInvoices.mockResolvedValueOnce({
+        items: [
+          {
+            id: 'inv_missed_1',
+            subscription_id: 'sub_missed_1',
+            order_id: 'order_missed_1',
+            payment_id: 'pay_missed_1',
+            status: 'paid',
+            amount: 49900,
+          },
+        ],
+      });
+      mockPrisma.payment.findUnique.mockResolvedValueOnce(null);
+      mockPrisma.payment.findFirst.mockResolvedValueOnce(null);
+      mockSubscriptions.countActiveSeats.mockResolvedValueOnce(2);
+      const createdRenewal = {
+        id: 'pay-missed-1',
+        subscriptionId: 'sub-row-sync',
+        type: 'RECURRING_EXECUTION',
+        status: 'PENDING',
+        gatewayProvider: 'RAZORPAY',
+        hdfcOrderId: 'rPMMISSED1',
+        razorpaySubscriptionId: 'sub_missed_1',
+        razorpayOrderId: 'order_missed_1',
+        razorpayInvoiceId: 'inv_missed_1',
+        amount: 499,
+        seatsAtCharge: 2,
+      };
+      mockPrisma.payment.create.mockResolvedValueOnce(createdRenewal);
+      mockRazorpay.fetchPayment.mockResolvedValueOnce({
+        id: 'pay_missed_1',
+        status: 'captured',
+        amount: 49900,
+        currency: 'INR',
+        order_id: 'order_missed_1',
+        invoice_id: 'inv_missed_1',
+      });
+      mockRazorpay.fetchInvoice.mockResolvedValueOnce({
+        id: 'inv_missed_1',
+        entity: 'invoice',
+        subscription_id: 'sub_missed_1',
+        order_id: 'order_missed_1',
+        payment_id: 'pay_missed_1',
+        status: 'paid',
+        amount: 49900,
+        currency: 'INR',
+      });
+      mockPrisma.subscription.findUnique.mockResolvedValueOnce(sub);
+      mockPrisma.payment.update.mockResolvedValueOnce({});
+      mockPrisma.subscription.update.mockResolvedValueOnce({});
+      mockSubscriptions.cancel.mockResolvedValueOnce({});
+
+      await service.processRenewal(sub as any);
+
+      expect(mockPrisma.subscription.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { organizationId: 'org-sync' },
+          data: expect.objectContaining({ status: 'ACTIVE', totalAmount: 499 }),
+        }),
+      );
+      expect(mockSubscriptions.cancel).toHaveBeenCalledWith(
+        'org-sync',
+        'Razorpay subscription completed',
+      );
     });
   });
 });

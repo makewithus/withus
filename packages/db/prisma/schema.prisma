@@ -71,16 +71,19 @@ model User {
   deletedBy String?
 
   providerProfiles Json? // Stores provider-specific identities (e.g. { githubUsername: "octocat", vercelEmail: "user@example.com" })
+  onboardingState  Json? // Tracks per-surface interactive tour completion/skip across Web & Mobile
 
   refreshTokens           RefreshToken[]
   organizationMemberships OrganizationMember[]
-  grantedSessions         DelegatedSession[]   @relation("SessionGrantor")
-  receivedSessions        DelegatedSession[]   @relation("SessionGrantee")
+  grantedSessions         DelegatedSession[]     @relation("SessionGrantor")
+  receivedSessions        DelegatedSession[]     @relation("SessionGrantee")
   approvalRequests        ApprovalRequest[]
   auditEvents             AuditEvent[]
   passwordResetTokens     PasswordResetToken[]
   presences               UserPresence[]
   platformAuditEvents     PlatformAuditEvent[] // Super Admin action log
+  mcpAuthorizationCodes   McpAuthorizationCode[]
+  mcpAccessTokens         McpAccessToken[]
 }
 
 model RefreshToken {
@@ -114,14 +117,15 @@ model RefreshToken {
 }
 
 model Organization {
-  id        String    @id @default(uuid())
-  name      String
-  slug      String    @unique
-  settings  Json?
-  isActive  Boolean   @default(true)
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
-  deletedAt DateTime?
+  id                  String    @id @default(uuid())
+  name                String
+  slug                String    @unique
+  settings            Json?
+  otpApprovalRequired Boolean   @default(false)
+  isActive            Boolean   @default(true)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  deletedAt           DateTime?
 
   createdBy String?
   updatedBy String?
@@ -138,6 +142,9 @@ model Organization {
   webhookSubscriptions   WebhookSubscription[]
   userPresences          UserPresence[]
   subscription           Subscription? // Billing: one per org, null = FREE plan
+  ssoConfig              OrganizationSsoConfig?
+  mcpAuthorizationCodes  McpAuthorizationCode[]
+  mcpAccessTokens        McpAccessToken[]
 }
 
 model OrganizationMember {
@@ -345,6 +352,7 @@ enum ApprovalRequestStatus {
 
 enum ApprovalType {
   DELEGATED_SESSION
+  OTP_EXTRACTION
 }
 
 model ApprovalRequest {
@@ -721,15 +729,127 @@ model Payment {
   @@index([type])
 }
 
-/// Cached external billing plan mapping (e.g., Razorpay Plan ID per tier + cycle + seat total).
+/// Cached external billing plan mapping (e.g., Razorpay Plan ID per mode + tier + cycle + amount).
 model BillingGatewayPlan {
   id             String       @id @default(uuid())
   provider       String // "RAZORPAY"
+  mode           String       @default("live") // "test" | "live" (derived from RAZORPAY_KEY_ID prefix)
   plan           PlanTier
   billingCycle   BillingCycle
   amountInr      Int
   externalPlanId String       @unique
   createdAt      DateTime     @default(now())
 
-  @@unique([provider, plan, billingCycle, amountInr])
+  @@unique([provider, mode, plan, billingCycle, amountInr])
+}
+
+// ─── Enterprise SSO & OAuth Transient Flow Challenges ────────────────────────
+
+enum SsoProtocol {
+  OIDC
+  SAML
+}
+
+model OrganizationSsoConfig {
+  id                        String      @id @default(uuid())
+  organizationId            String      @unique
+  enabled                   Boolean     @default(false)
+  protocol                  SsoProtocol @default(OIDC)
+  domain                    String      @unique
+  displayName               String      @default("Company SSO")
+  oidcIssuerUrl             String?
+  oidcClientId              String?
+  oidcClientSecretEncrypted String?
+  samlEntryPoint            String?
+  samlIssuer                String?
+  samlCertificatePem        String?
+  jitAutoProvision          Boolean     @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  createdBy String?
+  updatedBy String?
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([domain, enabled])
+}
+
+model SsoFlowChallenge {
+  id         String    @id @default(uuid())
+  kind       String // "OIDC_STATE" | "SAML_REQ" | "SAML_RELAY" | "SAML_ASSERTION" | "MOBILE_EXCHANGE"
+  tokenHash  String    @unique
+  payload    Json
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([kind, expiresAt])
+}
+
+// ─── Remote MCP OAuth 2.1 + PKCE (ChatGPT / Claude Connectors) ───────────────
+
+model McpOAuthClient {
+  id                      String   @id @default(uuid())
+  clientId                String   @unique
+  clientSecretHash        String?
+  clientName              String
+  redirectUris            String[]
+  grantTypes              String[] @default(["authorization_code", "refresh_token"])
+  tokenEndpointAuthMethod String   @default("none")
+  scope                   String   @default("mcp:tools")
+  createdByUserId         String?
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  authorizationCodes McpAuthorizationCode[]
+  accessTokens       McpAccessToken[]
+}
+
+model McpAuthorizationCode {
+  id                  String    @id @default(uuid())
+  codeHash            String    @unique
+  clientId            String
+  userId              String
+  organizationId      String
+  redirectUri         String
+  codeChallenge       String
+  codeChallengeMethod String    @default("S256")
+  scope               String    @default("mcp:tools")
+  resource            String?
+  expiresAt           DateTime
+  consumedAt          DateTime?
+  createdAt           DateTime  @default(now())
+
+  client       McpOAuthClient @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([clientId])
+  @@index([userId, organizationId])
+  @@index([expiresAt])
+}
+
+model McpAccessToken {
+  id               String    @id @default(uuid())
+  tokenHash        String    @unique
+  refreshTokenHash String?   @unique
+  clientId         String
+  clientName       String
+  userId           String
+  organizationId   String
+  scopes           String[]  @default(["mcp:tools"])
+  resource         String?
+  lastUsedAt       DateTime?
+  expiresAt        DateTime
+  refreshExpiresAt DateTime?
+  revokedAt        DateTime?
+  createdAt        DateTime  @default(now())
+
+  client       McpOAuthClient @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, userId, revokedAt])
+  @@index([expiresAt])
 }

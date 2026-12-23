@@ -17,6 +17,7 @@ import request from 'supertest';
 import {
   Controller,
   Post,
+  Put,
   Req,
   UnauthorizedException,
   UseGuards,
@@ -76,6 +77,49 @@ class StandInController {
   @Post('organizations/o/vaults')
   createVault(@Req() req: any) {
     return { user: req.user.id };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Put('organizations/o/sso')
+  updateSso(@Req() req: any) {
+    return { user: req.user.id };
+  }
+
+  @Post('auth/sso/saml/acs')
+  samlAcs(@Req() req: any) {
+    return { hasSamlResponse: Boolean(req.body?.SAMLResponse) };
+  }
+
+  @Post('auth/sso/discover')
+  ssoDiscover(@Req() req: any) {
+    return { email: req.body?.email ?? null };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('mcp/oauth/authorize')
+  mcpAuthorize(@Req() req: any) {
+    return { user: req.user.id };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('organizations/o/mcp/sandbox/invoke')
+  mcpSandbox(@Req() req: any) {
+    return { user: req.user.id };
+  }
+
+  @Post('mcp/oauth/register')
+  mcpRegister() {
+    return { registered: true };
+  }
+
+  @Post('mcp/oauth/token')
+  mcpToken() {
+    return { token_type: 'Bearer' };
+  }
+
+  @Post('mcp')
+  mcpStreamable(@Req() req: any) {
+    return { hasCookieToken: Boolean(req.cookies?.sdap_token) };
   }
 }
 
@@ -311,4 +355,71 @@ describe('F-001: real main.ts CORS + CSRF + JWT pipeline', () => {
       expect(res.headers['access-control-allow-origin']).toBeUndefined();
     },
   );
+
+  // ── Enterprise SSO CSRF exemptions & Admin SSO CSRF protection ────────────
+  it('POST /auth/sso/saml/acs bypasses CSRF even with cross-origin IdP form POST and cookies', async () => {
+    const res = await request(http)
+      .post('/api/v1/auth/sso/saml/acs')
+      .set('Origin', 'https://idp.okta.com')
+      .set('Cookie', [`sdap_token=${tokenFor('user1')}`])
+      .type('form')
+      .send({ SAMLResponse: 'dummy-b64', RelayState: 'relay-1' })
+      .expect(201);
+    expect(res.body).toEqual({ hasSamlResponse: true });
+    expect(res.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  it('POST /auth/sso/discover bypasses CSRF with valid origin', async () => {
+    await request(http)
+      .post('/api/v1/auth/sso/discover')
+      .set('Origin', ALLOWED)
+      .send({ email: 'alice@acme.com' })
+      .expect(201, { email: 'alice@acme.com' });
+  });
+
+  it('PUT /organizations/o/sso with cookie auth but without X-CSRF-Token returns 403', async () => {
+    await request(http)
+      .put('/api/v1/organizations/o/sso')
+      .set('Origin', ALLOWED)
+      .set('Cookie', [`sdap_token=${tokenFor('owner1')}`])
+      .send({ domain: 'acme.com' })
+      .expect(403);
+  });
+
+  // ── Remote MCP CSRF protections & cookie-stripping exemptions ────────────
+  it('POST /mcp/oauth/authorize & /organizations/o/mcp/sandbox/invoke still reject missing CSRF token (403)', async () => {
+    await request(http)
+      .post('/api/v1/mcp/oauth/authorize')
+      .set('Origin', ALLOWED)
+      .set('Cookie', [`sdap_token=${tokenFor('owner1')}`, `sdap_csrf=${CSRF}`])
+      .send({ clientId: 'c1' })
+      .expect(403);
+
+    await request(http)
+      .post('/api/v1/organizations/o/mcp/sandbox/invoke')
+      .set('Origin', ALLOWED)
+      .set('Cookie', [`sdap_token=${tokenFor('owner1')}`, `sdap_csrf=${CSRF}`])
+      .send({ tool: 'view_permissions' })
+      .expect(403);
+  });
+
+  it('POST /mcp/oauth/register, /mcp/oauth/token, and /mcp reach handlers without CSRF cookie and /mcp strips sdap_token cookie', async () => {
+    await request(http)
+      .post('/api/v1/mcp/oauth/register')
+      .send({ client_name: 'Claude' })
+      .expect(201, { registered: true });
+
+    await request(http)
+      .post('/api/v1/mcp/oauth/token')
+      .type('form')
+      .send({ grant_type: 'authorization_code' })
+      .expect(201, { token_type: 'Bearer' });
+
+    const mcpRes = await request(http)
+      .post('/api/v1/mcp')
+      .set('Cookie', [`sdap_token=${tokenFor('victim')}`])
+      .send({ jsonrpc: '2.0', id: 1, method: 'initialize' })
+      .expect(201);
+    expect(mcpRes.body).toEqual({ hasCookieToken: false });
+  });
 });

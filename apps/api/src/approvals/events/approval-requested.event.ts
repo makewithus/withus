@@ -7,7 +7,7 @@ export class ApprovalRequestedEvent {
     public readonly organizationId: string,
     public readonly requesterId: string,
     public readonly type: ApprovalType,
-    public readonly requestPayload: CreateSessionDto,
+    public readonly requestPayload: CreateSessionDto | Record<string, unknown>,
     public readonly timestamp: Date = new Date(),
   ) {}
 }

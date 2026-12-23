@@ -75,6 +75,10 @@ export class RazorpayGatewayService {
     return this.keyId;
   }
 
+  getMode(): 'test' | 'live' {
+    return this.keyId.startsWith('rzp_test_') ? 'test' : 'live';
+  }
+
   private async request<T>(
     method: 'GET' | 'POST' | 'PATCH',
     path: string,

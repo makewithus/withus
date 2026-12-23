@@ -149,4 +149,165 @@ describe('SessionsController.fetchOtp — platform binding', () => {
       expect(gmailOtpService.fetchLatestOtp).not.toHaveBeenCalled();
     },
   );
+
+  describe('Owner OTP Approval Toggle (otpApprovalRequired)', () => {
+    function setupWithToggle(options: {
+      otpApprovalRequired: boolean;
+      role?: string;
+      grantorId?: string;
+      approvalsService?: Record<string, jest.Mock>;
+    }) {
+      prisma = {
+        delegatedSession: {
+          findUnique: jest.fn().mockResolvedValue(
+            session({
+              grantorId: options.grantorId ?? 'grantor-1',
+            }),
+          ),
+        },
+        organizationMember: {
+          findUnique: jest.fn().mockResolvedValue({
+            role: options.role ?? 'MEMBER',
+            removedAt: null,
+          }),
+        },
+        organization: {
+          findUnique: jest.fn().mockResolvedValue({
+            otpApprovalRequired: options.otpApprovalRequired,
+          }),
+        },
+        secret: {
+          findUnique: jest
+            .fn()
+            .mockResolvedValue({ vault: { platformId: 'GITHUB' } }),
+        },
+        vault: {
+          findUnique: jest.fn().mockResolvedValue({ platformId: 'GITHUB' }),
+        },
+      };
+      gmailOtpService = {
+        fetchLatestOtp: jest.fn().mockResolvedValue('654321'),
+      };
+      const approvalsSvc = options.approvalsService ?? {
+        findOrCreateOtpApproval: jest
+          .fn()
+          .mockResolvedValue({ state: 'PENDING', approvalId: 'apr-1' }),
+        checkOtpApprovalStatus: jest.fn().mockResolvedValue({
+          status: 'APPROVED',
+          approvalId: 'apr-1',
+          loginStartTime: 12345,
+        }),
+        consumeOtpApproval: jest.fn().mockResolvedValue(undefined),
+      };
+
+      controller = new SessionsController(
+        {} as any,
+        {} as any,
+        approvalsSvc as any,
+        {
+          getValidAccessToken: jest.fn().mockResolvedValue('gmail-token'),
+        } as any,
+        gmailOtpService as any,
+        { emit: jest.fn() } as any,
+        prisma,
+        undefined as any,
+      );
+      return { approvalsSvc };
+    }
+
+    it('returns PENDING_APPROVAL without reading Gmail when toggle is ON for MEMBER', async () => {
+      const { approvalsSvc } = setupWithToggle({
+        otpApprovalRequired: true,
+        role: 'MEMBER',
+      });
+
+      const res = await controller.fetchOtp('org-1', 'sess-1', req, {
+        platform: 'GITHUB',
+        loginStartTime: 5000,
+      });
+
+      expect(res).toEqual({
+        otp: null,
+        status: 'PENDING_APPROVAL',
+        approvalId: 'apr-1',
+      });
+      expect(approvalsSvc.findOrCreateOtpApproval).toHaveBeenCalledWith(
+        expect.objectContaining({
+          organizationId: 'org-1',
+          requesterId: 'grantee-1',
+          sessionId: 'sess-1',
+          platform: 'GITHUB',
+          loginStartTime: 5000,
+        }),
+      );
+      expect(gmailOtpService.fetchLatestOtp).not.toHaveBeenCalled();
+    });
+
+    it('bypasses approval gate for OWNER or self-grantor even when toggle is ON', async () => {
+      const { approvalsSvc } = setupWithToggle({
+        otpApprovalRequired: true,
+        role: 'OWNER',
+      });
+
+      const res = await controller.fetchOtp('org-1', 'sess-1', req, {
+        platform: 'GITHUB',
+        loginStartTime: 7000,
+      });
+
+      expect(res).toEqual({ otp: '654321' });
+      expect(approvalsSvc.findOrCreateOtpApproval).not.toHaveBeenCalled();
+      expect(gmailOtpService.fetchLatestOtp).toHaveBeenCalledTimes(1);
+    });
+
+    it('extracts OTP with original loginStartTime and consumes approval once APPROVED', async () => {
+      const { approvalsSvc } = setupWithToggle({
+        otpApprovalRequired: true,
+        role: 'MEMBER',
+      });
+
+      const res = await controller.fetchOtp('org-1', 'sess-1', req, {
+        platform: 'GITHUB',
+        loginStartTime: 999999,
+        approvalId: 'apr-1',
+      });
+
+      expect(gmailOtpService.fetchLatestOtp).toHaveBeenCalledWith(
+        'gmail-token',
+        'GITHUB',
+        12345, // original loginStartTime stored in ApprovalRequest
+      );
+      expect(approvalsSvc.consumeOtpApproval).toHaveBeenCalledWith('apr-1');
+      expect(res).toEqual({
+        otp: '654321',
+        status: 'APPROVED',
+        approvalId: 'apr-1',
+      });
+    });
+
+    it('getOtpApprovalStatus polls approval state cleanly for active grantee', async () => {
+      const { approvalsSvc } = setupWithToggle({
+        otpApprovalRequired: true,
+        role: 'MEMBER',
+      });
+
+      const res = await controller.getOtpApprovalStatus(
+        'org-1',
+        'sess-1',
+        'apr-1',
+        req,
+      );
+
+      expect(approvalsSvc.checkOtpApprovalStatus).toHaveBeenCalledWith(
+        'org-1',
+        'sess-1',
+        'grantee-1',
+        'apr-1',
+      );
+      expect(res).toEqual({
+        status: 'APPROVED',
+        approvalId: 'apr-1',
+        loginStartTime: 12345,
+      });
+    });
+  });
 });

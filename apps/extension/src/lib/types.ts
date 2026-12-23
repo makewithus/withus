@@ -37,8 +37,23 @@ export type MessageType =
   | 'LOGOUT'
   | 'LAUNCH_SESSION'
   | 'FETCH_OTP'
+  | 'CHECK_OTP_APPROVAL'
   | 'PLATFORM_ACTIVE'  // Content script: recognized platform + active session detected
   | 'PLATFORM_GONE';   // Content script: page is unloading (tab close / navigate away)
+
+export interface OtpFetchResponse {
+  otp: string | null;
+  status?:
+    | 'APPROVED'
+    | 'PENDING_APPROVAL'
+    | 'REJECTED'
+    | 'EXPIRED'
+    | 'ALREADY_CONSUMED'
+    | 'SESSION_INVALID';
+  approvalId?: string;
+  reason?: string | null;
+  error?: string;
+}
 
 
 export interface ExtensionMessage {

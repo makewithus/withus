@@ -189,6 +189,24 @@ const nextConfig = {
           source: '/api/v1/:path*',
           destination: `${backendUrl}/:path*`,
         },
+        // OAuth 2.1 / RFC 9728 / RFC 8414 discovery routes for Remote MCP (ChatGPT, Claude, Cursor).
+        // Static /.well-known/assetlinks.json remains completely untouched.
+        {
+          source: '/.well-known/oauth-protected-resource',
+          destination: `${backendUrl}/mcp/well-known/oauth-protected-resource`,
+        },
+        {
+          source: '/.well-known/oauth-protected-resource/:path*',
+          destination: `${backendUrl}/mcp/well-known/oauth-protected-resource`,
+        },
+        {
+          source: '/.well-known/oauth-authorization-server',
+          destination: `${backendUrl}/mcp/well-known/oauth-authorization-server`,
+        },
+        {
+          source: '/.well-known/oauth-authorization-server/:path*',
+          destination: `${backendUrl}/mcp/well-known/oauth-authorization-server`,
+        },
         ...(landingUrl
           ? landingPaths.map(source => ({ source, destination: `${landingUrl}${source}` }))
           : []),

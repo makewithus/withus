@@ -16,6 +16,7 @@
     "rotate-mek": "ts-node scripts/rotate-mek.ts"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@nestjs/cli": "^11.0.0",
     "@nestjs/common": "^11.1.28",
     "@nestjs/config": "^4.0.4",
@@ -28,6 +29,7 @@
     "@nestjs/swagger": "^11.4.6",
     "@nestjs/terminus": "^11.1.1",
     "@nestjs/throttler": "^6.5.0",
+    "@node-saml/node-saml": "^5.2.0",
     "@repo/config": "*",
     "@repo/db": "*",
     "@repo/security": "*",
@@ -41,6 +43,7 @@
     "express-rate-limit": "^8.6.1",
     "helmet": "^8.3.0",
     "ioredis": "^5.11.1",
+    "jose": "^5.10.0",
     "nodemailer": "^9.0.3",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",

@@ -58,7 +58,8 @@ export class SessionsService {
     tx?: Prisma.TransactionClient,
   ) {
     const db = tx ?? this.prisma;
-    if (dto.expiresAt <= new Date()) {
+    const expiresAtDate = new Date(dto.expiresAt);
+    if (Number.isNaN(expiresAtDate.getTime()) || expiresAtDate <= new Date()) {
       throw new BadRequestException('Expiration date must be in the future.');
     }
 
@@ -146,7 +147,7 @@ export class SessionsService {
         scope: (dto.scope || 'SECRET') as unknown as SessionScope,
         resourceId: dto.resourceId || 'integration',
         permission: dto.permission as unknown as SessionPermission,
-        expiresAt: new Date(dto.expiresAt),
+        expiresAt: expiresAtDate,
         maxReveals: dto.maxReveals,
         capabilities: dto.capabilities ?? null,
         // PENDING_GRANT for integration-backed, ACTIVE for plain vault/secret sessions
@@ -247,7 +248,7 @@ export class SessionsService {
             dto.resourceId || 'integration',
             integrationProvider,
             (dto as any).justification,
-            dto.expiresAt,
+            expiresAtDate,
           ),
         );
 
@@ -297,7 +298,7 @@ export class SessionsService {
         dto.resourceId || 'integration',
         integrationProvider,
         (dto as any).justification,
-        dto.expiresAt,
+        expiresAtDate,
       ),
     );
 

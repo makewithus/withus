@@ -30,9 +30,13 @@ import {
   ChevronDown,
   Check,
   BookOpen,
+  Compass,
+  Sparkles,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useTheme } from 'next-themes';
+import { OnboardingTour } from '../onboarding/OnboardingTour';
+import { triggerOnboardingTour } from '../../lib/onboarding/tour-stops';
 import { hasPermission } from '../../lib/auth/permissions';
 
 const WithUsBrandMark = ({ className = "h-6 w-auto" }: { className?: string }) => (
@@ -192,9 +196,11 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   };
 
   const orgId = organization?.id || '';
+  const role = organization?.role as string | undefined;
+  const canViewAdminPages = hasPermission(role, 'AUDIT_READ'); // OWNER + ADMIN
   const { data: memberships = [], isSuccess: membershipsLoaded } = useMyOrganizations(!!user?.id);
   const { data: pendingApprovals } = usePendingApprovals(orgId);
-  const { data: myRequests } = useMyRequests(orgId);
+  const { data: myRequests } = useMyRequests(orgId, !canViewAdminPages);
 
   const switchWorkspace = React.useCallback(
     (targetOrg: (typeof memberships)[number]) => {
@@ -247,8 +253,6 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     return () => document.removeEventListener('mousedown', handleOutside);
   }, [isOrgMenuOpen]);
 
-  const role = organization?.role as string | undefined;
-  const canViewAdminPages = hasPermission(role, 'AUDIT_READ'); // OWNER + ADMIN
   const reviewRequestsCount =
     pendingApprovals?.filter((r: any) => r.requesterId !== user?.id)?.length || 0;
   const myPendingRequestsCount =
@@ -274,29 +278,30 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     {
       category: 'Workspace',
       items: [
-        { name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard, permission: null },
-        { name: 'Vaults', href: '/vaults', icon: Key, permission: null },
-        { name: 'Sessions', href: '/sessions', icon: Users, permission: null },
-        { name: 'Activity', href: '/activity', icon: Activity, permission: 'PRESENCE_READ' },
-        { name: 'Approvals', href: '/approvals', icon: CheckSquare, permission: null },
+        { name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard, permission: null, tourId: 'nav-dashboard' },
+        { name: 'Vaults', href: '/vaults', icon: Key, permission: null, tourId: 'nav-vaults' },
+        { name: 'Sessions', href: '/sessions', icon: Users, permission: null, tourId: 'nav-sessions' },
+        { name: 'Activity', href: '/activity', icon: Activity, permission: 'PRESENCE_READ', tourId: 'nav-activity' },
+        { name: 'Approvals', href: '/approvals', icon: CheckSquare, permission: null, tourId: 'nav-approvals' },
       ],
     },
     {
       category: 'Platform & Security',
       items: [
-        { name: 'Browser Extension', href: '/extension', icon: Puzzle, permission: null },
-        { name: 'Integrations', href: '/settings/integrations', icon: Plug2, permission: null },
-        { name: 'Audit Log', href: '/audit', icon: FileText, permission: 'AUDIT_READ' },
-        { name: 'User Guide', href: '/guide', icon: BookOpen, permission: null },
+        { name: 'Browser Extension', href: '/extension', icon: Puzzle, permission: null, tourId: 'nav-extension' },
+        { name: 'Integrations', href: '/settings/integrations', icon: Plug2, permission: null, tourId: 'nav-integrations' },
+        { name: 'AI Assistants (MCP)', href: '/settings/mcp', icon: Sparkles, permission: null, tourId: 'nav-mcp' },
+        { name: 'Audit Log', href: '/audit', icon: FileText, permission: 'AUDIT_READ', tourId: 'nav-audit' },
+        { name: 'User Guide', href: '/guide', icon: BookOpen, permission: null, tourId: 'nav-guide' },
       ],
     },
     {
       category: 'Organization',
       items: [
-        { name: 'Team', href: '/settings/members', icon: Users, permission: null },
-        { name: 'Permission Matrix', href: '/permissions', icon: Shield, permission: null },
-        { name: 'Billing', href: '/pricing', icon: CreditCard, permission: 'ORGANIZATION_UPDATE' },
-        { name: 'Settings', href: '/settings', icon: Settings, permission: null },
+        { name: 'Team', href: '/settings/members', icon: Users, permission: null, tourId: 'nav-team' },
+        { name: 'Permission Matrix', href: '/permissions', icon: Shield, permission: null, tourId: 'nav-permissions' },
+        { name: 'Billing', href: '/pricing', icon: CreditCard, permission: 'ORGANIZATION_UPDATE', tourId: 'nav-billing' },
+        { name: 'Settings', href: '/settings', icon: Settings, permission: null, tourId: 'nav-settings' },
       ],
     },
   ];
@@ -502,6 +507,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                       <Link
                         key={item.name}
                         href={item.href}
+                        data-tour={item.tourId}
                         title={item.name}
                         className={clsx(
                           'relative w-full h-9 rounded-lg flex items-center justify-center transition-colors group',
@@ -524,6 +530,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                     <Link
                       key={item.name}
                       href={item.href}
+                      data-tour={item.tourId}
                       onClick={() => setIsMobileOpen(false)}
                       className={clsx(
                         'group flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs transition-colors select-none',
@@ -619,8 +626,18 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                 <span>Super Admin</span>
               </Link>
             )}
+            <button
+              type="button"
+              onClick={triggerOnboardingTour}
+              className="inline-flex items-center justify-center gap-1.5 w-8 sm:w-auto sm:px-2.5 h-8 rounded-lg border border-[#E5E5EA] dark:border-[#38383A] bg-white dark:bg-[#2C2C2E] text-[#1D1D1F] dark:text-[#F5F5F7] hover:bg-[#F5F5F7] dark:hover:bg-[#38383A] transition-colors text-[11px] font-medium shadow-sm"
+              title="Take a Quick Start Tour"
+            >
+              <Compass className="w-3.5 h-3.5 text-[#0071E3] flex-shrink-0" />
+              <span className="hidden sm:inline">Quick Tour</span>
+            </button>
             <Link
               href="/guide"
+              data-tour="topbar-guide"
               className="w-8 h-8 rounded-lg border border-[#E5E5EA] dark:border-[#38383A] bg-white dark:bg-[#2C2C2E] text-[#1D1D1F] dark:text-[#F5F5F7] hover:bg-[#F5F5F7] dark:hover:bg-[#38383A] transition-colors flex items-center justify-center shadow-sm"
               title="WITHUS User Guide"
             >
@@ -727,6 +744,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
       )}
+      <OnboardingTour />
     </div>
   );
 }

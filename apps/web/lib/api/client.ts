@@ -105,7 +105,8 @@ apiClient.interceptors.response.use(
       const isAuthEndpoint =
         originalConfig.url?.includes('/auth/login') ||
         originalConfig.url?.includes('/auth/register') ||
-        originalConfig.url?.includes('/auth/refresh');
+        originalConfig.url?.includes('/auth/refresh') ||
+        originalConfig.url?.includes('/auth/email-otp/');
 
       const isAuthPage =
         typeof window !== 'undefined' &&
@@ -158,7 +159,14 @@ apiClient.interceptors.response.use(
       message = data?.message || data?.error || message;
 
       if (status === 401) {
-        message = 'Invalid credentials. Please check your email and password.';
+        const isEmailOtp = originalConfig?.url?.includes('/auth/email-otp/');
+        const serverMsg = Array.isArray(data?.message)
+          ? data.message[0]
+          : data?.message;
+        message =
+          isEmailOtp && serverMsg
+            ? serverMsg
+            : 'Invalid credentials. Please check your email and password.';
       } else if (status === 403) {
         const serverMsg = Array.isArray(data?.message) ? data.message[0] : data?.message;
         message = serverMsg && serverMsg !== 'Forbidden resource' && serverMsg !== 'Forbidden'

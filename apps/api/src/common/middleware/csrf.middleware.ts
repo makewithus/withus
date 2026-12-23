@@ -41,13 +41,19 @@ export function csrfMiddleware(
   }
   const isAuthEndpoint =
     req.path.includes('/auth/login') ||
-    // Mobile Google sign-in: body-only (Google ID token in, tokens out), sets no cookies.
+    // Mobile Google sign-in & SSO exchange: bearerless code/ID-token exchange, sets no cookies.
     req.path.includes('/auth/google/mobile') ||
+    req.path.includes('/auth/sso/mobile-exchange') ||
+    // Enterprise SSO domain discovery & SAML ACS POST (verified via X.509 XML signature + InResponseTo).
+    req.path.includes('/auth/sso/discover') ||
+    req.path.includes('/auth/sso/saml/acs') ||
     req.path.includes('/auth/logout') ||
     req.path.includes('/auth/refresh') ||
     req.path.includes('/auth/register') ||
     req.path.includes('/auth/forgot-password') ||
-    req.path.includes('/auth/reset-password');
+    req.path.includes('/auth/reset-password') ||
+    req.path.endsWith('/auth/email-otp/request') ||
+    req.path.endsWith('/auth/email-otp/verify');
 
   // Gateway return URLs and webhooks are public endpoints — gateways never send a CSRF token.
   // billing/return & billing/razorpay/return: browser redirects after payment.
@@ -59,11 +65,26 @@ export function csrfMiddleware(
     req.path.includes('/billing/razorpay/return') ||
     req.path.includes('/billing/razorpay/webhook');
 
+  // Remote MCP protocol & OAuth 2.1 endpoints:
+  // - /mcp: Bearer-only endpoint (cookies are stripped below so browser CSRF cannot ride on sdap_token).
+  // - /mcp/oauth/register & /mcp/oauth/token: standard public RFC 7591 DCR & RFC 6749 PKCE token endpoints.
+  // Note: /mcp/oauth/authorize & /organizations/:orgId/mcp/* STILL require full browser CSRF verification.
+  const isMcpProtocolOrTokenEndpoint =
+    req.path === '/api/v1/mcp' ||
+    req.path === '/mcp' ||
+    req.path.endsWith('/mcp/oauth/register') ||
+    req.path.endsWith('/mcp/oauth/token');
+
+  if (isMcpProtocolOrTokenEndpoint && req.cookies) {
+    delete req.cookies['sdap_token'];
+  }
+
   if (
     safeMethods.includes(req.method) ||
     isExtensionWithBearer ||
     isAuthEndpoint ||
-    isGatewayEndpoint
+    isGatewayEndpoint ||
+    isMcpProtocolOrTokenEndpoint
   ) {
     return next();
   }

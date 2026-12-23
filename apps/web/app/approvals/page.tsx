@@ -4,12 +4,14 @@ import React, { useState } from 'react';
 import { useMyRequests, usePendingApprovals, useResolveApproval } from '../../hooks/useApprovals';
 import { DashboardShell } from '../../components/layout/DashboardShell';
 import { PromptModal } from '../../components/common/PromptModal';
-import { Check, X, Clock, CheckCircle, XCircle, Shield } from 'lucide-react';
+import { Check, X, Clock, CheckCircle, XCircle, Shield, KeyRound } from 'lucide-react';
 import { ApprovalRequestStatus } from '@repo/types';
 import { useAuth } from '../../lib/auth/AuthContext';
 import { useToast } from '../../components/common/Toast';
 import { formatDate, formatDateTime } from '../../lib/formatters';
 import { PLATFORM_LABELS } from '../../lib/api/billing';
+import { hasPermission } from '../../lib/auth/permissions';
+import { OtpApprovalToggle } from '../../components/settings/OtpApprovalToggle';
 
 // Platform label (e.g. "GitHub") and the secret/vault name the user asked for.
 function platformParts(request: { platformId?: string | null; resourceName?: string | null }) {
@@ -40,12 +42,22 @@ export default function ApprovalsPage() {
 
   // State for the rejection reason prompt modal
   const [rejectState, setRejectState] = useState<string | null>(null); // holds approvalId when open
+  const canToggleOtpPolicy = hasPermission(
+    (organization as { role?: string } | null)?.role,
+    'ORGANIZATION_UPDATE',
+  );
 
-  const handleApprove = (approvalId: string) => {
+  const handleApprove = (approvalId: string, requestType?: string) => {
     resolveApproval(
       { approvalId, data: { status: 'APPROVED' } },
       {
-        onSuccess: () => toast('success', 'Access Granted. A delegated session has been created automatically.'),
+        onSuccess: () =>
+          toast(
+            'success',
+            requestType === 'OTP_EXTRACTION'
+              ? 'OTP extraction approved. Your teammate will receive their code shortly.'
+              : 'Access Granted. A delegated session has been created automatically.',
+          ),
         onError: (err: any) => toast('error', err.message || 'Failed to approve request.'),
       }
     );
@@ -55,12 +67,17 @@ export default function ApprovalsPage() {
     if (!rejectState) return;
     const id = rejectState;
     setRejectState(null);
-    resolveApproval({ approvalId: id, data: { status: 'REJECTED', reason: reason || undefined } });
+    resolveApproval(
+      { approvalId: id, data: { status: 'REJECTED', reason: reason || undefined } },
+      {
+        onError: (err: any) => toast('error', err.message || 'Failed to reject request.'),
+      },
+    );
   };
 
-  const handleResolve = (approvalId: string, status: 'APPROVED' | 'REJECTED') => {
+  const handleResolve = (approvalId: string, status: 'APPROVED' | 'REJECTED', requestType?: string) => {
     if (status === 'APPROVED') {
-      handleApprove(approvalId);
+      handleApprove(approvalId, requestType);
     } else {
       setRejectState(approvalId);
     }
@@ -124,19 +141,24 @@ export default function ApprovalsPage() {
           </div>
         </div>
 
-        {/* Info Banner */}
-        <div className="rounded-xl border border-[#E5E5EA] dark:border-[#2C2C2E] bg-white dark:bg-[#1C1C1E] p-4 shadow-[0_1px_3px_rgba(0,0,0,0.02)] flex gap-3.5 items-start">
-          <div className="flex-shrink-0 w-9 h-9 rounded-lg bg-[#0071E3]/10 text-[#0071E3] flex items-center justify-center">
-            <Shield className="w-4 h-4" />
+        {/* Info Banner & Quick OTP Policy Control */}
+        <div className="rounded-xl border border-[#E5E5EA] dark:border-[#2C2C2E] bg-white dark:bg-[#1C1C1E] p-4 shadow-[0_1px_3px_rgba(0,0,0,0.02)] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex gap-3.5 items-start">
+            <div className="flex-shrink-0 w-9 h-9 rounded-lg bg-[#0071E3]/10 text-[#0071E3] flex items-center justify-center">
+              <Shield className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] mb-0.5">
+                Privileged Delegated Access Control
+              </h3>
+              <p className="text-xs text-[#86868B] dark:text-[#8E8E93] leading-relaxed max-w-2xl">
+                Review requests for <span className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">Delegated Sessions</span> and real-time <span className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">OTP Extractions</span>. Approved OTP requests grant single-use permission for that login attempt.
+              </p>
+            </div>
           </div>
-          <div>
-            <h3 className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7] mb-0.5">
-              Privileged Delegated Access Control
-            </h3>
-            <p className="text-xs text-[#86868B] dark:text-[#8E8E93] leading-relaxed max-w-3xl">
-              When a team member requests a <span className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">Delegated Session</span> to access a vault or fill portal credentials, organization policies can require sign-off from an Owner or Admin. Approved sessions are scoped strictly to requested timeframes.
-            </p>
-          </div>
+          {canToggleOtpPolicy && orgId && (
+            <OtpApprovalToggle orgId={orgId} variant="banner-control" />
+          )}
         </div>
 
         {/* Pending Approvals (Admin view or Vault Owner review view) */}
@@ -194,30 +216,55 @@ export default function ApprovalsPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-zinc-200/60 dark:divide-white/10">
-                      {paginatedReview?.map((request: any) => (
+                      {paginatedReview?.map((request: any) => {
+                        const isOtp = request.type === 'OTP_EXTRACTION';
+                        return (
                         <tr key={request.id} className="hover:bg-zinc-50/50 dark:hover:bg-white/[0.02] transition-colors">
                           <td className="px-6 py-4 whitespace-nowrap">
-                            <p className="text-sm font-semibold text-zinc-900 dark:text-white">
-                              {request.requester?.fullName || request.requester?.email || 'Unknown User'}
-                            </p>
+                            <div className="flex items-center gap-2">
+                              <p className="text-sm font-semibold text-zinc-900 dark:text-white">
+                                {request.requester?.fullName || request.requester?.email || 'Unknown User'}
+                              </p>
+                              {isOtp && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#0071E3]/10 text-[#0071E3] border border-[#0071E3]/20">
+                                  <KeyRound className="w-2.5 h-2.5" />
+                                  OTP Code
+                                </span>
+                              )}
+                            </div>
                             <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                              Scope: <span className="font-medium text-zinc-800 dark:text-zinc-200">{String(request.requestPayload?.scope || 'SECRET').replace('_', ' ')}</span>
+                              {isOtp
+                                ? 'Live browser extension OTP read'
+                                : <>Scope: <span className="font-medium text-zinc-800 dark:text-zinc-200">{String(request.requestPayload?.scope || 'SECRET').replace('_', ' ')}</span></>}
                             </p>
                           </td>
                           <PlatformCell request={request} />
                           <td className="px-6 py-4">
-                            <div className="text-xs text-zinc-500 dark:text-zinc-400 space-y-1">
-                              {request.requestPayload?.expiresAt && (
+                            {isOtp ? (
+                              <div className="text-xs text-zinc-500 dark:text-zinc-400 space-y-1">
                                 <div>
-                                  <span className="font-medium text-zinc-700 dark:text-zinc-300">Expires:</span>{' '}
-                                  {formatDateTime(request.requestPayload.expiresAt)}
+                                  <span className="font-medium text-zinc-700 dark:text-zinc-300">Action:</span>{' '}
+                                  Single-use Gmail OTP fill
                                 </div>
-                              )}
-                              <div>
-                                <span className="font-medium text-zinc-700 dark:text-zinc-300">Max reveals:</span>{' '}
-                                {request.requestPayload?.maxReveals ? request.requestPayload.maxReveals : 'Unlimited'}
+                                <div>
+                                  <span className="font-medium text-zinc-700 dark:text-zinc-300">Requested at:</span>{' '}
+                                  {formatDateTime(request.createdAt)}
+                                </div>
                               </div>
-                            </div>
+                            ) : (
+                              <div className="text-xs text-zinc-500 dark:text-zinc-400 space-y-1">
+                                {request.requestPayload?.expiresAt && (
+                                  <div>
+                                    <span className="font-medium text-zinc-700 dark:text-zinc-300">Expires:</span>{' '}
+                                    {formatDateTime(request.requestPayload.expiresAt)}
+                                  </div>
+                                )}
+                                <div>
+                                  <span className="font-medium text-zinc-700 dark:text-zinc-300">Max reveals:</span>{' '}
+                                  {request.requestPayload?.maxReveals ? request.requestPayload.maxReveals : 'Unlimited'}
+                                </div>
+                              </div>
+                            )}
                           </td>
                           <td className="px-6 py-4 whitespace-nowrap text-xs text-zinc-500 dark:text-zinc-400">
                             {formatDate(request.createdAt)}
@@ -225,14 +272,14 @@ export default function ApprovalsPage() {
                           <td className="px-6 py-4 whitespace-nowrap text-right">
                             <div className="flex justify-end items-center gap-2">
                               <button
-                                onClick={() => handleResolve(request.id, 'APPROVED')}
+                                onClick={() => handleResolve(request.id, 'APPROVED', request.type)}
                                 disabled={isResolving}
                                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-zinc-900 text-white dark:bg-white dark:text-zinc-900 hover:opacity-90 transition-all shadow-sm disabled:opacity-50"
                               >
                                 <Check className="w-3.5 h-3.5" /> Approve
                               </button>
                               <button
-                                onClick={() => handleResolve(request.id, 'REJECTED')}
+                                onClick={() => handleResolve(request.id, 'REJECTED', request.type)}
                                 disabled={isResolving}
                                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/20 hover:bg-red-500/20 transition-all disabled:opacity-50"
                               >
@@ -241,7 +288,8 @@ export default function ApprovalsPage() {
                             </div>
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                   {totalReviewPages > 1 && (
@@ -318,11 +366,13 @@ export default function ApprovalsPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-200/60 dark:divide-white/10">
-                    {paginatedMyRequests?.map((request) => (
+                    {paginatedMyRequests?.map((request) => {
+                      const isOtp = request.type === 'OTP_EXTRACTION';
+                      return (
                       <tr key={request.id} className="hover:bg-zinc-50/50 dark:hover:bg-white/[0.02] transition-colors">
                         <td className="px-6 py-4 whitespace-nowrap">
                           <p className="text-sm font-semibold text-zinc-900 dark:text-white">
-                            Session Access Request
+                            {isOtp ? 'OTP Extraction Request' : 'Session Access Request'}
                           </p>
                           {request.reason && (
                             <p className="mt-1 text-xs text-red-500 font-medium">
@@ -332,11 +382,17 @@ export default function ApprovalsPage() {
                         </td>
                         <PlatformCell request={request} />
                         <td className="px-6 py-4 text-xs text-zinc-500 dark:text-zinc-400">
-                          {request.requestPayload?.scope && (
-                            <div>Scope: <span className="font-medium text-zinc-800 dark:text-zinc-200">{String(request.requestPayload.scope).replace('_', ' ')}</span></div>
-                          )}
-                          {request.requestPayload?.expiresAt && (
-                            <div className="mt-0.5">Expires: <span className="font-medium text-zinc-800 dark:text-zinc-200">{formatDateTime(request.requestPayload.expiresAt)}</span></div>
+                          {isOtp ? (
+                            <div>Single-use Gmail OTP read</div>
+                          ) : (
+                            <>
+                              {request.requestPayload?.scope && (
+                                <div>Scope: <span className="font-medium text-zinc-800 dark:text-zinc-200">{String(request.requestPayload.scope).replace('_', ' ')}</span></div>
+                              )}
+                              {request.requestPayload?.expiresAt && (
+                                <div className="mt-0.5">Expires: <span className="font-medium text-zinc-800 dark:text-zinc-200">{formatDateTime(request.requestPayload.expiresAt)}</span></div>
+                              )}
+                            </>
                           )}
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-xs text-zinc-500 dark:text-zinc-400">
@@ -346,7 +402,8 @@ export default function ApprovalsPage() {
                           {getStatusBadge(request.status)}
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
                 {totalMyReqPages > 1 && (

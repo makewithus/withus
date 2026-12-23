@@ -1,3 +1,7 @@
+import type {
+  OrganizationSsoConfigView,
+  UpsertOrganizationSsoDto,
+} from '@repo/types';
 import { apiClient } from './client';
 
 export interface OrganizationMember {
@@ -17,6 +21,7 @@ export interface UserOrganizationMembership {
   name: string;
   slug?: string;
   role: string;
+  otpApprovalRequired?: boolean;
   settings?: any;
 }
 
@@ -31,7 +36,10 @@ export const organizationsApi = {
     return response.data?.data;
   },
 
-  updateOrganization: async (orgId: string, data: { name?: string; settings?: any }) => {
+  updateOrganization: async (
+    orgId: string,
+    data: { name?: string; settings?: any; otpApprovalRequired?: boolean },
+  ) => {
     const response = await apiClient.patch(`/organizations/${orgId}`, data);
     return response.data?.data;
   },
@@ -79,5 +87,23 @@ export const organizationsApi = {
   getInvitationDetails: async (token: string) => {
     const response = await apiClient.get(`/auth/invites/${token}`);
     return response.data?.data;
+  },
+
+  getSsoConfig: async (orgId: string): Promise<OrganizationSsoConfigView> => {
+    const response = await apiClient.get(`/organizations/${orgId}/sso`);
+    return (response.data?.data ?? response.data) as OrganizationSsoConfigView;
+  },
+
+  upsertSsoConfig: async (
+    orgId: string,
+    dto: UpsertOrganizationSsoDto,
+  ): Promise<OrganizationSsoConfigView> => {
+    const response = await apiClient.put(`/organizations/${orgId}/sso`, dto);
+    return (response.data?.data ?? response.data) as OrganizationSsoConfigView;
+  },
+
+  deleteSsoConfig: async (orgId: string): Promise<{ success: true }> => {
+    const response = await apiClient.delete(`/organizations/${orgId}/sso`);
+    return (response.data?.data ?? response.data) as { success: true };
   },
 };

@@ -101,25 +101,33 @@ export class ApprovalsService {
           );
         }
 
-        const targetVault =
-          request.type === 'DELEGATED_SESSION'
-            ? await resolveTargetVaultOwner(
-                this.prisma,
-                organizationId,
-                request.requestPayload as any,
-              )
-            : null;
-
-        if (targetVault?.isMemberOwned) {
-          if (targetVault.createdBy !== resolvedByUserId) {
+        if (request.type === 'OTP_EXTRACTION') {
+          if (resolver.role !== 'OWNER') {
             throw new ForbiddenException(
-              'Only the vault owner can approve or reject access requests for this vault.',
+              'Only a workspace owner can approve or reject OTP extraction requests.',
             );
           }
-        } else if (resolver.role !== 'OWNER' && resolver.role !== 'ADMIN') {
-          throw new ForbiddenException(
-            'Only workspace owners or admins can approve or reject this request.',
-          );
+        } else {
+          const targetVault =
+            request.type === 'DELEGATED_SESSION'
+              ? await resolveTargetVaultOwner(
+                  this.prisma,
+                  organizationId,
+                  request.requestPayload as any,
+                )
+              : null;
+
+          if (targetVault?.isMemberOwned) {
+            if (targetVault.createdBy !== resolvedByUserId) {
+              throw new ForbiddenException(
+                'Only the vault owner can approve or reject access requests for this vault.',
+              );
+            }
+          } else if (resolver.role !== 'OWNER' && resolver.role !== 'ADMIN') {
+            throw new ForbiddenException(
+              'Only workspace owners or admins can approve or reject this request.',
+            );
+          }
         }
       }
 
@@ -212,6 +220,9 @@ export class ApprovalsService {
     );
 
     const visibleRequests = requests.filter((req, idx) => {
+      if (req.type === 'OTP_EXTRACTION') {
+        return viewer.role === 'OWNER' && req.requesterId !== viewerUserId;
+      }
       const target = ownerships[idx];
       if (viewer.role === 'MEMBER') {
         return (
@@ -255,7 +266,189 @@ export class ApprovalsService {
     return requests.map((r, i) => ({
       ...r,
       resourceName: enriched[i]?.resourceName ?? null,
-      platformId: enriched[i]?.platformId ?? null,
+      platformId:
+        enriched[i]?.platformId ??
+        (r.requestPayload as { platform?: string } | null)?.platform ??
+        null,
     }));
+  }
+
+  private static readonly OTP_PENDING_TTL_MS = 10 * 60 * 1000;
+  private static readonly OTP_APPROVED_TTL_MS = 5 * 60 * 1000;
+
+  async findOrCreateOtpApproval(params: {
+    organizationId: string;
+    requesterId: string;
+    sessionId: string;
+    scope?: string;
+    resourceId?: string;
+    integrationProvider?: string | null;
+    platform: string;
+    loginStartTime: number;
+  }): Promise<{
+    state: 'PENDING' | 'APPROVED';
+    approvalId: string;
+    loginStartTime?: number;
+  }> {
+    const nowMs = Date.now();
+    const recent = await this.prisma.approvalRequest.findMany({
+      where: {
+        organizationId: params.organizationId,
+        requesterId: params.requesterId,
+        type: ApprovalType.OTP_EXTRACTION,
+        status: { in: ['PENDING', 'APPROVED'] },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 15,
+    });
+
+    for (const row of recent) {
+      const p = (row.requestPayload ?? {}) as Record<string, any>;
+      if (p.sessionId !== params.sessionId) continue;
+
+      if (row.status === 'PENDING') {
+        const age = nowMs - new Date(row.createdAt).getTime();
+        if (age <= ApprovalsService.OTP_PENDING_TTL_MS) {
+          return { state: 'PENDING', approvalId: row.id };
+        }
+        await this.prisma.approvalRequest.update({
+          where: { id: row.id },
+          data: {
+            status: 'REJECTED',
+            resolvedAt: new Date(),
+            reason: 'Expired waiting for owner approval',
+          },
+        });
+        continue;
+      }
+
+      if (row.status === 'APPROVED' && !p.consumedAt) {
+        const refTime = row.resolvedAt
+          ? new Date(row.resolvedAt).getTime()
+          : new Date(row.createdAt).getTime();
+        if (nowMs - refTime <= ApprovalsService.OTP_APPROVED_TTL_MS) {
+          return {
+            state: 'APPROVED',
+            approvalId: row.id,
+            loginStartTime:
+              typeof p.loginStartTime === 'number'
+                ? p.loginStartTime
+                : undefined,
+          };
+        }
+      }
+    }
+
+    const created = await this.createApprovalRequest(
+      params.organizationId,
+      params.requesterId,
+      ApprovalType.OTP_EXTRACTION,
+      {
+        sessionId: params.sessionId,
+        platform: params.platform,
+        scope: params.scope ?? 'SECRET',
+        resourceId: params.resourceId,
+        ...(params.integrationProvider
+          ? { integrationProvider: params.integrationProvider }
+          : {}),
+        loginStartTime: params.loginStartTime,
+      },
+    );
+
+    return { state: 'PENDING', approvalId: created.id };
+  }
+
+  async checkOtpApprovalStatus(
+    organizationId: string,
+    sessionId: string,
+    requesterId: string,
+    approvalId: string,
+  ): Promise<{
+    status:
+      | 'PENDING_APPROVAL'
+      | 'APPROVED'
+      | 'REJECTED'
+      | 'EXPIRED'
+      | 'ALREADY_CONSUMED';
+    approvalId: string;
+    reason?: string | null;
+    loginStartTime?: number;
+  }> {
+    const request = await this.prisma.approvalRequest.findUnique({
+      where: { id: approvalId },
+    });
+    const payload = (request?.requestPayload ?? {}) as Record<string, any>;
+
+    if (
+      !request ||
+      request.organizationId !== organizationId ||
+      request.requesterId !== requesterId ||
+      request.type !== 'OTP_EXTRACTION' ||
+      payload.sessionId !== sessionId
+    ) {
+      throw new NotFoundException('OTP approval request not found.');
+    }
+
+    if (request.status === 'REJECTED') {
+      return {
+        status: 'REJECTED',
+        approvalId,
+        reason: request.reason ?? null,
+      };
+    }
+
+    const nowMs = Date.now();
+    if (request.status === 'PENDING') {
+      const age = nowMs - new Date(request.createdAt).getTime();
+      if (age > ApprovalsService.OTP_PENDING_TTL_MS) {
+        await this.prisma.approvalRequest.update({
+          where: { id: approvalId },
+          data: {
+            status: 'REJECTED',
+            resolvedAt: new Date(),
+            reason: 'Expired waiting for owner approval',
+          },
+        });
+        return { status: 'EXPIRED', approvalId };
+      }
+      return { status: 'PENDING_APPROVAL', approvalId };
+    }
+
+    if (payload.consumedAt) {
+      return { status: 'ALREADY_CONSUMED', approvalId };
+    }
+
+    const refTime = request.resolvedAt
+      ? new Date(request.resolvedAt).getTime()
+      : new Date(request.createdAt).getTime();
+    if (nowMs - refTime > ApprovalsService.OTP_APPROVED_TTL_MS) {
+      return { status: 'EXPIRED', approvalId };
+    }
+
+    return {
+      status: 'APPROVED',
+      approvalId,
+      loginStartTime:
+        typeof payload.loginStartTime === 'number'
+          ? payload.loginStartTime
+          : undefined,
+    };
+  }
+
+  async consumeOtpApproval(approvalId: string): Promise<void> {
+    const request = await this.prisma.approvalRequest.findUnique({
+      where: { id: approvalId },
+    });
+    if (!request) return;
+    const payload = (request.requestPayload ?? {}) as Record<string, any>;
+    await this.prisma.approvalRequest.update({
+      where: { id: approvalId },
+      data: {
+        requestPayload: {
+          ...payload,
+          consumedAt: new Date().toISOString(),
+        },
+      },
+    });
   }
 }
