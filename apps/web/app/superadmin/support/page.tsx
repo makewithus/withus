@@ -30,7 +30,7 @@ const TRIAGE_LINKS = [
     icon: Bell,
   },
   {
-    title: 'Billing & HDFC Ledger',
+    title: 'Billing & Payment Ledger',
     desc: 'Verify customer subscription tiers, payment statuses, and compliance state.',
     href: '/superadmin/subscriptions?tab=revenue',
     icon: CreditCard,

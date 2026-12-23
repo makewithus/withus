@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -12,15 +13,30 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import { Permission } from '@repo/types';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../authorization/guards/permissions.guard';
+import { RequirePermissions } from '../authorization/decorators/require-permissions.decorator';
+import { OrganizationContext } from '../authorization/decorators/organization-context.decorator';
 import { BillingService, isMobileOrderId } from './billing.service';
+// [HDFC CODE PRESERVED FOR FUTURE USE]
 import { HdfcWebhookGuard } from './hdfc/hdfc-webhook.guard';
-import { InitiateBillingDto, CancelSubscriptionDto } from './dto/billing.dto';
+import { RazorpayWebhookGuard } from './razorpay/razorpay-webhook.guard';
+import {
+  InitiateBillingDto,
+  CancelSubscriptionDto,
+  VerifyRazorpayCheckoutDto,
+  ConfirmPlatformsDto,
+} from './dto/billing.dto';
 import { EntitlementService } from './subscription/entitlement.service';
 import type {
   HdfcReturnUrlParams,
   HdfcWebhookPayload,
 } from './hdfc/hdfc-types';
+import type {
+  RazorpayVerifyBody,
+  RazorpayWebhookPayload,
+} from './razorpay/razorpay-types';
 
 /**
  * BillingController
@@ -45,33 +61,70 @@ export class BillingController {
     private readonly entitlementService: EntitlementService,
   ) {}
 
-  // ─── Org-scoped routes (JWT protected) ─────────────────────────────────────
+  // ─── Org-scoped routes (JWT + Organization RBAC protected) ─────────────────
 
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @OrganizationContext('orgId')
+  @RequirePermissions(Permission.ORGANIZATION_UPDATE)
   @Post('organizations/:orgId/billing/initiate')
   async initiatePayment(
     @Param('orgId') orgId: string,
     @Body() dto: InitiateBillingDto,
-    @Req() req: Request & { user: { userId: string; email: string } },
+    @Req()
+    req: Request & { user: { userId?: string; id?: string; email?: string } },
     @Query('client') client?: string,
   ) {
+    const allowedPlans = new Set(['PRO', 'BUSINESS']);
+    const allowedCycles = new Set(['MONTHLY', 'ANNUAL']);
+    if (!dto || !allowedPlans.has(dto.plan)) {
+      throw new BadRequestException('Plan must be PRO or BUSINESS');
+    }
+    if (!allowedCycles.has(dto.billingCycle)) {
+      throw new BadRequestException('Billing cycle must be MONTHLY or ANNUAL');
+    }
     return this.billingService.initiatePayment(
       orgId,
-      req.user.email,
+      req.user?.email ?? '',
       dto.plan,
       dto.billingCycle,
-      dto.phone,
+      typeof dto.phone === 'string' ? dto.phone : undefined,
       { mobile: client === 'mobile' },
     );
   }
 
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @OrganizationContext('orgId')
+  @RequirePermissions(Permission.ORGANIZATION_UPDATE)
+  @Post('organizations/:orgId/billing/razorpay/verify')
+  async verifyRazorpayPayment(
+    @Param('orgId') orgId: string,
+    @Body() body: VerifyRazorpayCheckoutDto,
+  ) {
+    if (
+      !body ||
+      typeof body.internalOrderId !== 'string' ||
+      typeof body.razorpay_payment_id !== 'string' ||
+      typeof body.razorpay_signature !== 'string'
+    ) {
+      throw new BadRequestException('Invalid Razorpay verification payload');
+    }
+    return this.billingService.verifyRazorpayCheckout(
+      orgId,
+      body as RazorpayVerifyBody,
+    );
+  }
+
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @OrganizationContext('orgId')
+  @RequirePermissions(Permission.ORGANIZATION_READ)
   @Get('organizations/:orgId/billing/status')
   async getStatus(@Param('orgId') orgId: string) {
     return this.billingService.getStatus(orgId);
   }
 
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @OrganizationContext('orgId')
+  @RequirePermissions(Permission.ORGANIZATION_READ)
   @Get('organizations/:orgId/billing/payments/:orderId')
   async getPaymentReceipt(
     @Param('orgId') orgId: string,
@@ -85,7 +138,9 @@ export class BillingController {
     );
   }
 
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @OrganizationContext('orgId')
+  @RequirePermissions(Permission.ORGANIZATION_UPDATE)
   @Post('organizations/:orgId/billing/cancel')
   async cancelSubscription(
     @Param('orgId') orgId: string,
@@ -93,7 +148,9 @@ export class BillingController {
   ) {
     return this.billingService.cancelSubscription(
       orgId,
-      dto.reason ?? 'User requested cancellation',
+      typeof dto?.reason === 'string' && dto.reason.trim()
+        ? dto.reason.trim()
+        : 'User requested cancellation',
     );
   }
 
@@ -103,7 +160,9 @@ export class BillingController {
    * This is used to test the FREE downgrade and compliance popup flows
    * without waiting for the actual billing cycle to end.
    */
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @OrganizationContext('orgId')
+  @RequirePermissions(Permission.ORGANIZATION_UPDATE)
   @Post('organizations/:orgId/billing/dev/force-expire')
   async forceExpireSubscription(@Param('orgId') orgId: string) {
     return this.billingService.forceExpireSubscription(orgId);
@@ -114,7 +173,9 @@ export class BillingController {
    * Returns the current complianceState, selectedPlatforms, and plan.
    * Called by the frontend ComplianceGate on every authenticated page load.
    */
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @OrganizationContext('orgId')
+  @RequirePermissions(Permission.ORGANIZATION_READ)
   @Get('organizations/:orgId/billing/compliance')
   async getComplianceStatus(@Param('orgId') orgId: string) {
     return this.entitlementService.getComplianceStatus(orgId);
@@ -126,23 +187,95 @@ export class BillingController {
    * Sets complianceState=COMPLIANT and selectionLockedUntil=now+15days.
    * Body: { platforms: ["GITHUB", "VERCEL"] }
    */
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @OrganizationContext('orgId')
+  @RequirePermissions(Permission.ORGANIZATION_READ)
   @Post('organizations/:orgId/billing/compliance/confirm')
   async confirmPlatformSelection(
     @Param('orgId') orgId: string,
-    @Body() body: { platforms: string[] },
+    @Body() body: ConfirmPlatformsDto,
     @Req() req?: Request & { user?: { id?: string; userId?: string } },
   ) {
+    if (!body || !Array.isArray(body.platforms)) {
+      throw new BadRequestException('platforms must be an array');
+    }
     const actorUserId = req?.user?.id ?? req?.user?.userId;
     await this.entitlementService.confirmPlatformSelection(
       orgId,
-      body.platforms ?? [],
+      body.platforms,
       actorUserId,
     );
     return { success: true };
   }
 
+  // ─── Razorpay Checkout Launch & Return/Webhook Routes ─────────────────────
+
+  /**
+   * Public signed metadata lookup for mobile / redirect Razorpay checkout page.
+   * Requires HMAC signature tied to internal orderId + key secret.
+   */
+  @Get('billing/razorpay/checkout-context')
+  async getRazorpayCheckoutContext(
+    @Query('orderId') orderId: string,
+    @Query('sig') sig: string,
+  ) {
+    if (
+      typeof orderId !== 'string' ||
+      typeof sig !== 'string' ||
+      !orderId.trim() ||
+      !sig.trim()
+    ) {
+      throw new BadRequestException('Missing checkout parameters');
+    }
+    return this.billingService.getPublicRazorpayCheckoutContext(
+      orderId.trim(),
+      sig.trim(),
+    );
+  }
+
+  @Post('billing/razorpay/return')
+  async handleRazorpayReturnPost(
+    @Body() bodyParams: Record<string, string>,
+    @Query() queryParams: Record<string, string>,
+    @Res() res: Response,
+  ) {
+    const merged = { ...(queryParams || {}), ...(bodyParams || {}) };
+    return this.redirectAfterRazorpayReturn(merged, res);
+  }
+
+  @Get('billing/razorpay/return')
+  async handleRazorpayReturnGet(
+    @Query() queryParams: Record<string, string>,
+    @Res() res: Response,
+  ) {
+    return this.redirectAfterRazorpayReturn(queryParams, res);
+  }
+
+  private async redirectAfterRazorpayReturn(
+    params: Record<string, string>,
+    res: Response,
+  ) {
+    const result = await this.billingService.handleRazorpayReturn(params);
+    const appUrl = (process.env.APP_URL ?? 'http://localhost:3000').replace(
+      /\/+$/,
+      '',
+    );
+    const path = isMobileOrderId(result.orderId)
+      ? result.redirectPath.replace(/^\/pricing/, '/m/billing-return.html')
+      : result.redirectPath;
+    return res.redirect(`${appUrl}${path}`);
+  }
+
+  @UseGuards(RazorpayWebhookGuard)
+  @Post('billing/razorpay/webhook')
+  @HttpCode(HttpStatus.OK)
+  async handleRazorpayWebhook(@Body() payload: RazorpayWebhookPayload) {
+    await this.billingService.handleRazorpayWebhook(payload);
+    return { received: true };
+  }
+
   // ─── Public routes (no JWT — HDFC server-to-server) ────────────────────────
+  // [HDFC CODE PRESERVED FOR FUTURE USE]
 
   /**
    * HDFC Return URL handler.

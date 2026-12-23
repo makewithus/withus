@@ -164,8 +164,15 @@ async function bootstrap() {
     }),
   );
 
-  // ─── Request Size Limits ───────────────────────────────────────────────────
-  app.use(express.json({ limit: '1mb' }));
+  // ─── Request Size Limits (preserve rawBody for Razorpay Webhook HMAC) ─────
+  app.use(
+    express.json({
+      limit: '1mb',
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
+      },
+    }),
+  );
   app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
   // ─── Validation & Exception Filter ──────────────────────────────────────────

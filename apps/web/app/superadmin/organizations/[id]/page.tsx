@@ -134,7 +134,10 @@ interface OrgDetailResponse {
     cancelledAt?: string | null;
     payments?: {
       id: string;
+      gatewayProvider?: string;
       hdfcOrderId: string;
+      razorpayPaymentId?: string | null;
+      hdfcTxnId?: string | null;
       type: string;
       amount: number;
       seatsAtCharge: number;
@@ -687,13 +690,13 @@ export default function OrgDetailPage() {
           <SuperAdminCard className="overflow-hidden">
             <div className="px-5 py-3.5 border-b border-[#E5E5EA] dark:border-[#2C2C2E]">
               <h2 className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                HDFC Payment History ({sub?.payments?.length ?? 0})
+                Payment History ({sub?.payments?.length ?? 0})
               </h2>
             </div>
             {!sub?.payments?.length ? (
               <SuperAdminEmptyBlock
                 title="No payments recorded for this organization"
-                description="Organization has not initiated any HDFC SmartGateway checkout transactions."
+                description="Organization has not initiated any gateway checkout transactions."
                 icon={CreditCard}
               />
             ) : (
@@ -724,7 +727,13 @@ export default function OrgDetailPage() {
                     {sub.payments.map((p) => (
                       <tr key={p.id}>
                         <td className="px-5 py-3.5 text-xs font-mono text-[#1D1D1F] dark:text-[#F5F5F7]">
-                          {p.hdfcOrderId}
+                          <div>{p.hdfcOrderId}</div>
+                          {(p.razorpayPaymentId || p.hdfcTxnId || p.gatewayProvider) && (
+                            <div className="text-[10px] text-[#86868B] mt-0.5">
+                              {p.gatewayProvider ? `${formatEnumLabel(p.gatewayProvider)} · ` : ''}
+                              {p.razorpayPaymentId || p.hdfcTxnId || ''}
+                            </div>
+                          )}
                         </td>
                         <td className="px-5 py-3.5 text-xs text-[#86868B]">
                           {formatEnumLabel(p.type)}

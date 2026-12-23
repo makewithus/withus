@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { DashboardShell } from '../../components/layout/DashboardShell';
 import { useAuth } from '../../lib/auth/AuthContext';
@@ -89,6 +90,9 @@ function PaymentConfirmationModal({
   onClose,
   currentPlan,
   billingCycle,
+  organizationName,
+  billedToEmail,
+  activeSeats = 1,
 }: {
   orderId: string | null;
   receipt: import('../../lib/api/billing').PaymentReceipt | null;
@@ -96,10 +100,43 @@ function PaymentConfirmationModal({
   onClose: () => void;
   currentPlan: string;
   billingCycle: string;
+  organizationName?: string;
+  billedToEmail?: string;
+  activeSeats?: number;
 }) {
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
   if (!orderId) return null;
+
+  const isRazorpay = receipt?.gatewayProvider === 'RAZORPAY';
+  const paymentRef = receipt?.razorpayPaymentId ?? receipt?.hdfcTxnId ?? null;
+  const formattedDate = receipt?.processedAt
+    ? new Date(receipt.processedAt).toLocaleString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : new Date().toLocaleString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+
+  const handlePrintReceipt = () => {
+    if (typeof window === 'undefined' || !receipt) return;
+    document.body.classList.add('withus-receipt-print');
+    const cleanup = () => {
+      document.body.classList.remove('withus-receipt-print');
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    window.print();
+    setTimeout(cleanup, 1500);
+  };
 
   const handleCopy = (text: string, label: string) => {
     navigator.clipboard.writeText(text);
@@ -109,11 +146,14 @@ function PaymentConfirmationModal({
 
   const handleCopyAll = () => {
     if (!receipt) return;
+    const isRzp = receipt.gatewayProvider === 'RAZORPAY';
     const summary = [
       `WITHUS Payment Receipt`,
-      `Merchant: MAKEWITHUS PRIVATE LIMITED (Account: SG6138)`,
+      isRzp
+        ? `Merchant: MAKEWITHUS PRIVATE LIMITED (Razorpay)`
+        : `Merchant: MAKEWITHUS PRIVATE LIMITED (Account: SG6138)`,
       `Order ID: ${receipt.hdfcOrderId}`,
-      `Transaction ID: ${receipt.hdfcTxnId ?? 'Pending'}`,
+      `Transaction ID: ${receipt.razorpayPaymentId ?? receipt.hdfcTxnId ?? 'Pending'}`,
       `Plan: ${currentPlan} (${billingCycle})`,
       `Amount: ${receipt.currency} ${receipt.amount}`,
       `Status: CHARGED`,
@@ -149,7 +189,9 @@ function PaymentConfirmationModal({
                 Subscription Activated
               </h2>
               <p className="text-xs text-zinc-500 dark:text-zinc-400 font-medium">
-                Official Transaction Receipt via HDFC SmartGateway
+                {receipt?.gatewayProvider === 'RAZORPAY'
+                  ? 'Official Transaction Receipt via Razorpay'
+                  : 'Official Transaction Receipt via Payment Gateway'}
               </p>
             </div>
           </div>
@@ -191,7 +233,10 @@ function PaymentConfirmationModal({
                 <div className="p-3 bg-zinc-50/50 dark:bg-zinc-900/30 flex items-center justify-between">
                   <span className="text-zinc-500 font-medium">Merchant</span>
                   <span className="font-bold text-zinc-900 dark:text-zinc-100">
-                    MAKEWITHUS PRIVATE LIMITED <span className="text-[10px] text-zinc-400 font-normal font-number">(SG6138)</span>
+                    MAKEWITHUS PRIVATE LIMITED{' '}
+                    <span className="text-[10px] text-zinc-400 font-normal font-number">
+                      ({isRazorpay ? 'Razorpay' : 'SG6138'})
+                    </span>
                   </span>
                 </div>
 
@@ -215,15 +260,26 @@ function PaymentConfirmationModal({
                 </div>
 
                 <div className="p-3 flex items-center justify-between gap-2">
-                  <span className="text-zinc-500 font-medium">Bank Transaction ID</span>
+                  <span className="text-zinc-500 font-medium">
+                    {receipt.gatewayProvider === 'RAZORPAY'
+                      ? 'Payment Reference'
+                      : 'Bank Transaction ID'}
+                  </span>
                   <div className="flex items-center gap-1.5">
                     <span className="font-bold font-mono text-zinc-900 dark:text-zinc-100">
-                      {receipt.hdfcTxnId ?? 'Pending Bank Reference'}
+                      {receipt.razorpayPaymentId ??
+                        receipt.hdfcTxnId ??
+                        'Pending Reference'}
                     </span>
-                    {receipt.hdfcTxnId && (
+                    {(receipt.razorpayPaymentId || receipt.hdfcTxnId) && (
                       <button
                         type="button"
-                        onClick={() => handleCopy(receipt.hdfcTxnId!, 'txnId')}
+                        onClick={() =>
+                          handleCopy(
+                            (receipt.razorpayPaymentId ?? receipt.hdfcTxnId)!,
+                            'txnId',
+                          )
+                        }
                         className="p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 transition-colors"
                         title="Copy Transaction ID"
                       >
@@ -247,7 +303,9 @@ function PaymentConfirmationModal({
                 <div className="p-3 flex items-center justify-between">
                   <span className="text-zinc-500 font-medium">Gateway Protocol</span>
                   <span className="font-semibold text-zinc-700 dark:text-zinc-300">
-                    HDFC SmartGateway Non-SDK Web (HMAC-SHA256)
+                    {receipt.gatewayProvider === 'RAZORPAY'
+                      ? 'Razorpay Checkout (HMAC-SHA256)'
+                      : 'HDFC SmartGateway Non-SDK Web (HMAC-SHA256)'}
                   </span>
                 </div>
               </div>
@@ -276,11 +334,12 @@ function PaymentConfirmationModal({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => window.print()}
-              className="px-3 py-2 text-xs font-bold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800 transition-colors rounded border border-zinc-200 dark:border-zinc-700 flex items-center gap-1.5"
+              onClick={handlePrintReceipt}
+              disabled={!receipt}
+              className="px-3 py-2 text-xs font-bold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800 transition-colors rounded border border-zinc-200 dark:border-zinc-700 flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Printer className="w-3.5 h-3.5" />
-              Print Receipt
+              Print / Save PDF
             </button>
             {receipt && (
               <button
@@ -312,6 +371,129 @@ function PaymentConfirmationModal({
           </button>
         </div>
       </div>
+
+      {typeof document !== 'undefined' &&
+        receipt &&
+        createPortal(
+          <div id="withus-printable-receipt">
+            <div className="max-w-2xl mx-auto border border-zinc-200 rounded-xl overflow-hidden bg-white text-zinc-900">
+              <div className="px-8 py-6 bg-zinc-950 text-white flex items-start justify-between">
+                <div>
+                  <div className="text-xl font-black tracking-tight">WITHUS</div>
+                  <div className="text-xs text-zinc-300 mt-1">
+                    MAKEWITHUS PRIVATE LIMITED
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="inline-block px-2.5 py-1 rounded text-[10px] font-extrabold uppercase tracking-wider bg-emerald-500 text-white">
+                    Payment Receipt
+                  </div>
+                  <div className="text-xs text-zinc-300 mt-2 font-mono">
+                    #{receipt.hdfcOrderId}
+                  </div>
+                </div>
+              </div>
+
+              <div className="px-8 py-6 space-y-6">
+                <div className="grid grid-cols-2 gap-6 pb-5 border-b border-zinc-200 text-xs">
+                  <div>
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                      Billed To
+                    </div>
+                    <div className="font-bold text-sm text-zinc-900 mt-1">
+                      {organizationName || 'WITHUS Workspace'}
+                    </div>
+                    {billedToEmail && (
+                      <div className="text-zinc-600 mt-0.5">{billedToEmail}</div>
+                    )}
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                      Payment Date &amp; Status
+                    </div>
+                    <div className="font-semibold text-zinc-900 mt-1">
+                      {formattedDate}
+                    </div>
+                    <div className="text-emerald-700 font-extrabold uppercase text-[11px] mt-0.5">
+                      PAID · CHARGED
+                    </div>
+                  </div>
+                </div>
+
+                <table className="w-full text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b border-zinc-200 text-[10px] uppercase tracking-wider text-zinc-500">
+                      <th className="py-2 text-left font-bold">Description</th>
+                      <th className="py-2 text-center font-bold">Seats</th>
+                      <th className="py-2 text-right font-bold">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr className="border-b border-zinc-100">
+                      <td className="py-4">
+                        <div className="font-bold text-sm text-zinc-900">
+                          WITHUS {currentPlan} Tier ({billingCycle})
+                        </div>
+                        <div className="text-zinc-500 mt-0.5">
+                          Automated recurring platform subscription
+                        </div>
+                      </td>
+                      <td className="py-4 text-center font-semibold text-zinc-800">
+                        {activeSeats}
+                      </td>
+                      <td className="py-4 text-right font-bold text-sm text-zinc-900">
+                        {receipt.currency === 'INR' ? '₹' : receipt.currency}{' '}
+                        {receipt.amount.toLocaleString('en-IN')}
+                      </td>
+                    </tr>
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <td colSpan={2} className="pt-4 text-right font-bold text-zinc-600">
+                        Total Amount Paid ({receipt.currency || 'INR'})
+                      </td>
+                      <td className="pt-4 text-right font-black text-lg text-zinc-950">
+                        {receipt.currency === 'INR' ? '₹' : receipt.currency}{' '}
+                        {receipt.amount.toLocaleString('en-IN')}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+
+                <div className="rounded-lg bg-zinc-50 border border-zinc-200 p-4 text-xs space-y-2">
+                  <div className="flex justify-between">
+                    <span className="text-zinc-500">Order Reference</span>
+                    <span className="font-mono font-semibold text-zinc-900">
+                      {receipt.hdfcOrderId}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-zinc-500">
+                      {isRazorpay ? 'Razorpay Payment ID' : 'Transaction Reference'}
+                    </span>
+                    <span className="font-mono font-semibold text-zinc-900">
+                      {paymentRef ?? 'Settled'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-zinc-500">Payment Gateway</span>
+                    <span className="font-semibold text-zinc-900">
+                      {isRazorpay
+                        ? 'Razorpay Checkout (HMAC-SHA256 Verified)'
+                        : 'HDFC SmartGateway (SG6138)'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="pt-4 border-t border-zinc-200 text-[11px] text-zinc-500 flex items-center justify-between">
+                  <span>Thank you for choosing WITHUS by MAKEWITHUS PRIVATE LIMITED.</span>
+                  <span>Computer-generated receipt</span>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
@@ -319,7 +501,7 @@ function PaymentConfirmationModal({
 // ─── Main Pricing Page Component ──────────────────────────────────────────────
 
 export default function PricingPage() {
-  const { organization, isLoading: isAuthLoading } = useAuth();
+  const { user, organization, isLoading: isAuthLoading } = useAuth();
   const orgId = organization?.id ?? '';
   const { data: orgData } = useOrganization(orgId);
   const { data: membersData } = useOrgMembers(orgId);
@@ -335,7 +517,6 @@ export default function PricingPage() {
     : 1;
 
   const { subscription, loading: subLoading, initialized: subInitialized, refresh: refreshSub } = useOrgSubscription(orgId);
-  const { initiate, initiating } = useInitiatePayment(orgId);
   const { cancel, cancelling } = useCancelSubscription(orgId);
   const { mutate: updateOrg } = useUpdateOrganization(orgId);
 
@@ -344,6 +525,16 @@ export default function PricingPage() {
   const [phoneInput, setPhoneInput] = useState('');
   const [phoneError, setPhoneError] = useState<string | null>(null);
   const [successOrderId, setSuccessOrderId] = useState<string | null>(null);
+
+  const { initiate, initiating } = useInitiatePayment(orgId, {
+    onSuccess: (orderId) => {
+      setSuccessOrderId(orderId);
+      void refreshSub();
+    },
+    onError: (msg) => {
+      toast('error', msg);
+    },
+  });
 
   const { receipt, loading: receiptLoading } = usePaymentReceipt(orgId, successOrderId);
 
@@ -416,6 +607,8 @@ export default function PricingPage() {
     } else if (error) {
       const messages: Record<string, string> = {
         payment_failed: 'Payment failed or was declined. Please try again.',
+        signature_invalid: 'Payment signature verification failed. No charge was applied.',
+        payment_validation_failed: 'Payment validation failed. Please contact support if money was debited.',
         payment_not_found: 'Payment record not found. Please contact support.',
         internal_error: 'An internal error occurred. Please contact support.',
       };
@@ -592,6 +785,9 @@ export default function PricingPage() {
             onClose={() => setSuccessOrderId(null)}
             currentPlan={currentPlan}
             billingCycle={currentBillingCycle}
+            organizationName={organization?.name}
+            billedToEmail={user?.email}
+            activeSeats={activeUsers}
           />
 
           {/* ─── Hero Header & Status Banner ─────────────────────────────────── */}

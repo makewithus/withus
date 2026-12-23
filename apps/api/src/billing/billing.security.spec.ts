@@ -1472,6 +1472,36 @@ describe('BillingService — Security Regression Tests', () => {
         }),
       );
     });
+
+    it('blocks activation when a ₹499 checkout settles after the subscription moved to ₹9,990', async () => {
+      mockPrisma.payment.findUnique.mockResolvedValue(checkoutPayment);
+      mockHdfc.getOrderStatus.mockResolvedValue(chargedOrderStatus);
+      mockPrisma.subscription.findUnique.mockResolvedValue({
+        ...pendingSub,
+        plan: 'BUSINESS',
+        billingCycle: 'ANNUAL',
+        totalAmount: 9990,
+      });
+
+      const out = await (service as any).confirmOrderAndActivate(
+        checkoutPayment,
+        'scheduler',
+      );
+
+      expect(out.redirectPath).toBe('/pricing?error=payment_review');
+      expect(mockSubscriptions.activate).not.toHaveBeenCalled();
+      expect(mockEventEmitter.emit).toHaveBeenCalledWith(
+        'audit.log',
+        expect.objectContaining({
+          action: 'billing.payment_needs_review',
+          metadata: expect.objectContaining({
+            reason: 'CHARGED_PLAN_AMOUNT_MISMATCH',
+            expectedAmount: 9990,
+            paidAmount: 499,
+          }),
+        }),
+      );
+    });
   });
 
   // ── Abandoned checkout reconciliation sweep ─────────────────────────────────

@@ -64,8 +64,11 @@ export interface ComplianceStatusResponse {
 }
 
 export interface PaymentReceipt {
+  gatewayProvider?: 'HDFC' | 'RAZORPAY' | string;
   hdfcOrderId: string;
   hdfcTxnId: string | null;
+  razorpayPaymentId?: string | null;
+  razorpayOrderId?: string | null;
   amount: number;
   currency: string;
   processedAt: string | null;
@@ -74,6 +77,39 @@ export interface PaymentReceipt {
 export interface InitiatePaymentResponse {
   paymentLink: string;
   orderId: string;
+  provider?: 'hdfc' | 'razorpay';
+  billingMode?: 'subscriptions' | 'orders';
+  keyId?: string;
+  subscriptionId?: string;
+  gatewayOrderId?: string;
+  amount?: number;
+  currency?: string;
+  name?: string;
+  description?: string;
+  prefill?: { email: string; contact: string };
+}
+
+export interface RazorpayVerifyRequest {
+  internalOrderId: string;
+  razorpay_payment_id: string;
+  razorpay_order_id?: string;
+  razorpay_subscription_id?: string;
+  razorpay_signature: string;
+}
+
+export interface RazorpayCheckoutContextResponse {
+  keyId: string;
+  orderId: string;
+  subscriptionId: string | null;
+  gatewayOrderId: string | null;
+  amount: number;
+  currency: string;
+  name: string;
+  description: string;
+  callbackUrl: string;
+  cancelUrl: string;
+  alreadyPaid: boolean;
+  prefill: { email: string; contact: string };
 }
 
 // ─── API Client Functions ─────────────────────────────────────────────────────
@@ -140,12 +176,33 @@ export const billingApi = {
   },
 
   /**
-   * Fetch the payment receipt for a successful HDFC order.
+   * Fetch the payment receipt for a successful order (HDFC or Razorpay).
    * Returns null if the payment is pending, failed, or does not belong to the org.
    */
   getPaymentReceipt: async (orgId: string, orderId: string): Promise<PaymentReceipt | null> => {
     const response = await apiClient.get(`/organizations/${orgId}/billing/payments/${orderId}`);
     if (!response.data) return null;
+    return response.data;
+  },
+
+  verifyRazorpayPayment: async (
+    orgId: string,
+    payload: RazorpayVerifyRequest,
+  ): Promise<{ success: boolean; orderId: string; redirectPath: string }> => {
+    const response = await apiClient.post(
+      `/organizations/${orgId}/billing/razorpay/verify`,
+      payload,
+    );
+    return response.data;
+  },
+
+  getRazorpayCheckoutContext: async (
+    orderId: string,
+    sig: string,
+  ): Promise<RazorpayCheckoutContextResponse> => {
+    const response = await apiClient.get('/billing/razorpay/checkout-context', {
+      params: { orderId, sig },
+    });
     return response.data;
   },
 };

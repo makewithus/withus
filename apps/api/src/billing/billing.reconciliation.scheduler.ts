@@ -77,12 +77,16 @@ export class BillingReconciliationScheduler
   }
 
   mode(): ReconcileMode {
-    const raw = (this.config.get<string>('HDFC_RECONCILE_MODE') ?? 'dry-run')
+    const raw = (
+      this.config.get<string>('BILLING_RECONCILE_MODE') ??
+      this.config.get<string>('HDFC_RECONCILE_MODE') ??
+      'dry-run'
+    )
       .trim()
       .toLowerCase();
     if (raw === 'off' || raw === 'live' || raw === 'dry-run') return raw;
     this.logger.warn(
-      `[RECONCILE] Unrecognised HDFC_RECONCILE_MODE "${raw}" — using dry-run`,
+      `[RECONCILE] Unrecognised reconcile mode "${raw}" — using dry-run`,
     );
     return 'dry-run';
   }

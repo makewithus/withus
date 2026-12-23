@@ -232,12 +232,10 @@ describe('OTP Extraction Owner Approval Flow', () => {
           findUnique: jest.fn().mockResolvedValue({ name: 'Acme Corp' }),
         },
         user: {
-          findUnique: jest
-            .fn()
-            .mockResolvedValue({
-              fullName: 'Sam Member',
-              email: 'sam@acme.com',
-            }),
+          findUnique: jest.fn().mockResolvedValue({
+            fullName: 'Sam Member',
+            email: 'sam@acme.com',
+          }),
         },
         secret: {
           findUnique: jest.fn().mockResolvedValue({

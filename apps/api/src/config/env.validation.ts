@@ -53,6 +53,15 @@ export const envSchema = z.object({
   HDFC_RECONCILE_MODE: z.string().optional(),
   // "false" pauses the daily renewal sweep (BillingRenewalScheduler); default on.
   BILLING_RENEWAL_SWEEP_ENABLED: z.string().optional(),
+  // ── Gateway Provider Switch & Razorpay ──────────────────────────────────────
+  BILLING_PROVIDER: z.string().optional(),
+  RAZORPAY_BILLING_MODE: z.string().optional(),
+  RAZORPAY_KEY_ID: z.string().optional(),
+  RAZORPAY_KEY_SECRET: z.string().optional(),
+  RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
+  RAZORPAY_RETURN_URL: z.string().url().optional(),
+  API_PUBLIC_URL: z.string().url().optional(),
+  BILLING_RECONCILE_MODE: z.string().optional(),
 });
 
 export function validate(config: Record<string, unknown>) {
@@ -66,13 +75,41 @@ export function validate(config: Record<string, unknown>) {
 
   // Production overrides: ensure critical variables are strictly present
   if (data.NODE_ENV === 'production') {
-    // if (!data.SMTP_HOST) throw new Error('SMTP_HOST is required in production');
-    // if (!data.SMTP_PORT) throw new Error('SMTP_PORT is required in production');
-    // if (!data.SMTP_USER) throw new Error('SMTP_USER is required in production');
-    // if (!data.SMTP_PASS) throw new Error('SMTP_PASS is required in production');
-    // For JWT, we need either keys mounted from file or from env
-    // TokenService falls back to keys/private.pem, which is fine, but we can't easily validate the file's presence here.
+    const billingProvider = (data.BILLING_PROVIDER ?? 'hdfc')
+      .trim()
+      .toLowerCase();
 
+    if (billingProvider === 'razorpay') {
+      const requiredRazorpayVariables = [
+        'RAZORPAY_KEY_ID',
+        'RAZORPAY_KEY_SECRET',
+        'RAZORPAY_WEBHOOK_SECRET',
+      ] as const;
+
+      for (const key of requiredRazorpayVariables) {
+        const val = data[key];
+        if (typeof val !== 'string' || !val.trim()) {
+          throw new Error(`${key} is required in production`);
+        }
+      }
+      // Without these, checkout callbacks and post-payment redirects fall back to localhost.
+      if (!data.APP_URL?.trim()) {
+        throw new Error('APP_URL is required in production');
+      }
+      const apiUrl = config.API_URL;
+      if (
+        !data.API_PUBLIC_URL?.trim() &&
+        !data.RAZORPAY_RETURN_URL?.trim() &&
+        !(typeof apiUrl === 'string' && apiUrl.trim())
+      ) {
+        throw new Error(
+          'API_PUBLIC_URL (or RAZORPAY_RETURN_URL) is required in production',
+        );
+      }
+      return data;
+    }
+
+    // [HDFC CODE PRESERVED FOR FUTURE USE]
     const requiredHdfcVariables = [
       'HDFC_BASE_URL',
       'HDFC_MERCHANT_ID',
