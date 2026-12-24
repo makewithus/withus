@@ -390,7 +390,31 @@ export class BillingService {
       );
     }
 
-    const { baseAmount, extraUsers, extraUserRate, totalAmount } = billing;
+    let { baseAmount, extraUsers, extraUserRate, totalAmount } = billing;
+
+    // shortcut: temporary ₹1 live Razorpay test override (only one allowlisted email, PRO MONTHLY only); remove after live check.
+    if (
+      this.getBillingProvider() === 'razorpay' &&
+      plan === 'PRO' &&
+      billingCycle === 'MONTHLY'
+    ) {
+      const liveTestEmail = (
+        typeof this.config?.get === 'function'
+          ? (this.config.get<string>('RAZORPAY_LIVE_TEST_EMAIL') ?? '')
+          : ''
+      )
+        .trim()
+        .toLowerCase();
+      if (liveTestEmail && ownerEmail.trim().toLowerCase() === liveTestEmail) {
+        baseAmount = 1;
+        extraUsers = 0;
+        extraUserRate = 0;
+        totalAmount = 1;
+        this.logger.warn(
+          `[RAZORPAY LIVE TEST] Applying ₹1 override for org ${organizationId} (${plan} ${billingCycle})`,
+        );
+      }
+    }
 
     // Generate stable internal order ID (wPM web / aPM mobile)
     const orderId = generateHdfcId(

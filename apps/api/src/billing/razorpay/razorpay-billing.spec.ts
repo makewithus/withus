@@ -1858,5 +1858,55 @@ describe('Razorpay Billing — Parity, Signatures & Lifecycle Tests', () => {
         'Razorpay subscription completed',
       );
     });
+
+    it('applies temporary ₹1 override only for RAZORPAY_LIVE_TEST_EMAIL on PRO MONTHLY', async () => {
+      mockEnv.RAZORPAY_LIVE_TEST_EMAIL = 'tester@withus.example';
+      try {
+        mockSubscriptions.findByOrgId.mockResolvedValue(null);
+        mockSubscriptions.countActiveSeats.mockResolvedValue(1);
+        mockSubscriptions.setPending.mockResolvedValue({});
+        mockPrisma.payment.create.mockResolvedValue({ id: 'pay-rs1' });
+        mockPrisma.billingGatewayPlan.findUnique.mockResolvedValue({
+          externalPlanId: 'plan_rs1',
+        });
+        mockRazorpay.createSubscription.mockResolvedValue({ id: 'sub_rs1' });
+        mockPrisma.subscription.update.mockResolvedValue({});
+        mockPrisma.payment.update.mockResolvedValue({});
+
+        const testRes = await service.initiatePayment(
+          'org-test',
+          'Tester@Withus.Example',
+          'PRO',
+          'MONTHLY',
+          '9876543210',
+        );
+        expect(testRes.amount).toBe(100);
+        expect(mockPrisma.payment.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({ amount: 1 }),
+          }),
+        );
+
+        const otherRes = await service.initiatePayment(
+          'org-other',
+          'customer@other.com',
+          'PRO',
+          'MONTHLY',
+          '9876543210',
+        );
+        expect(otherRes.amount).toBe(49900);
+
+        const annualRes = await service.initiatePayment(
+          'org-test',
+          'tester@withus.example',
+          'PRO',
+          'ANNUAL',
+          '9876543210',
+        );
+        expect(annualRes.amount).toBe(499000);
+      } finally {
+        delete mockEnv.RAZORPAY_LIVE_TEST_EMAIL;
+      }
+    });
   });
 });
