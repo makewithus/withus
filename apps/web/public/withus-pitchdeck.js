@@ -508,6 +508,31 @@
 
                 }
             }
+
+            /* Dashboard showcase spacing, earlier-mockup proportions & grounded depth */
+            div.relative.z-10.mt-2.w-full:has(img[src*="withus-chat"]) {
+                margin-top: 28px !important;
+                max-width: min(1340px, 92%) !important;
+                margin-left: auto !important;
+                margin-right: auto !important;
+                padding-bottom: 24px !important;
+            }
+            div.relative.z-10.mt-2.w-full:has(img[src*="withus-chat"]) > div {
+                overflow: visible !important;
+            }
+            img[src*="withus-chat"] {
+                filter: drop-shadow(0 28px 56px rgba(6, 18, 46, 0.45)) !important;
+            }
+            @media (max-width: 767px) {
+                div.relative.z-10.mt-2.w-full:has(img[src*="withus-chat"]) {
+                    margin-top: 20px !important;
+                    max-width: 100% !important;
+                    padding-bottom: 0 !important;
+                }
+                img[src*="withus-chat"] {
+                    filter: drop-shadow(0 18px 36px rgba(6, 18, 46, 0.4)) !important;
+                }
+            }
         `;
         document.head.appendChild(style);
     }

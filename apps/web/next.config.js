@@ -177,13 +177,17 @@ const nextConfig = {
       '/seo/:path*',
       '/ajax/:path*',
       '/3.4.17',
-      '/withus-pitchdeck.js',
       '/api/contact',
     ];
 
     return {
       // beforeFiles so the landing wins over app/page.tsx (which redirects to /dashboard)
-      beforeFiles: landingUrl ? [{ source: '/', destination: `${landingUrl}/` }] : [],
+      beforeFiles: landingUrl
+        ? [
+            { source: '/', destination: `${landingUrl}/` },
+            { source: '/withus-pitchdeck.js', destination: `${landingUrl}/withus-pitchdeck.js` },
+          ]
+        : [],
       afterFiles: [
         {
           source: '/api/v1/:path*',
