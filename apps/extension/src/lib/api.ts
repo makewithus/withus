@@ -5,7 +5,7 @@ import { Storage } from './storage';
 const BASE_URL: string =
   (typeof __WITHUS_API_URL__ !== 'undefined' && __WITHUS_API_URL__ ? __WITHUS_API_URL__ : null) ??
   // 'http://127.0.0.1:4000/api/v1';
-  'https://sdap.onrender.com/api/v1';
+  'https://withus-m7tn.onrender.com/api/v1';
 
 declare const __WITHUS_API_URL__: string | undefined;
 
